@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gestor de Tareas - Estudio Jurídico</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- ENCABEZADO PRINCIPAL -->
+    <header class="app-header">
+      <div class="header-brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3v18" />
+            <path d="M5 7h14" />
+            <path d="M3 14l2-7 2 7a2.5 2.5 0 0 1-4 0Z" />
+            <path d="M17 14l2-7 2 7a2.5 2.5 0 0 1-4 0Z" />
+            <path d="M8 21h8" />
+          </svg>
+        </div>
+        <div class="brand-text">
+          <h1>Gestor de Tareas - Estudio Jurídico</h1>
+          <button type="button" id="cloudStatusBtn" class="cloud-status status-local" title="Ver estado y configuración de Firestore">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span id="cloudStatusLabel">Inicializando...</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- BUSCADOR INSTANTÁNEO -->
+      <div class="header-search">
+        <div class="search-box">
+          <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="8" />
+            <path d="m21 21-4.3-4.3" />
+          </svg>
+          <input
+            type="text"
+            id="searchInput"
+            placeholder="Buscar por apellido, cliente, expediente o acción..."
+            autocomplete="off"
+            aria-label="Buscar tareas"
+          />
+          <span id="searchCount" class="search-count hidden"></span>
+          <button type="button" id="clearSearchBtn" class="search-clear hidden" aria-label="Limpiar búsqueda" title="Limpiar búsqueda">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18 6 6 18" />
+              <path d="m6 6 12 12" />
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- ACCIONES PRINCIPALES -->
+      <div class="header-actions">
+        <button type="button" id="openHistoryBtn" class="btn btn-secondary">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+            <path d="M3 3v5h5" />
+            <path d="M12 7v5l3 2" />
+          </svg>
+          <span>Historial Completadas</span>
+          <span id="historyCountBadge" class="badge-pill">0</span>
+        </button>
+
+        <button type="button" id="openBackupBtn" class="btn btn-secondary">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <polyline points="7 10 12 15 17 10" />
+            <line x1="12" y1="15" x2="12" y2="3" />
+          </svg>
+          <span>Respaldo JSON (Exportar / Importar)</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- BANNER DE AVISOS / ERRORES DE RED O FIRESTORE -->
+    <div id="alertBanner" class="alert-banner hidden" role="alert">
+      <div class="alert-banner-content">
+        <svg class="alert-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z" />
+          <line x1="12" y1="9" x2="12" y2="13" />
+          <line x1="12" y1="17" x2="12.01" y2="17" />
+        </svg>
+        <div class="alert-text">
+          <strong id="alertBannerTitle">Aviso de sincronización</strong>
+          <span id="alertBannerMessage"></span>
+        </div>
+      </div>
+      <div class="alert-banner-actions">
+        <button type="button" id="alertConfigBtn" class="btn btn-xs btn-ghost">Ver detalles</button>
+        <button type="button" id="alertDismissBtn" class="icon-btn" aria-label="Cerrar aviso">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18 6 6 18" />
+            <path d="m6 6 12 12" />
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- CONTENIDO PRINCIPAL -->
+    <main class="main-content">
+      <!-- BLOQUE DESTACADO: URGENTE -->
+      <section class="radar-section" aria-labelledby="radarTitle">
+        <div class="radar-header">
+          <div class="radar-title-group">
+            <span class="radar-pulse" aria-hidden="true"></span>
+            <h2 id="radarTitle">URGENTE</h2>
+            <span id="radarCountBadge" class="radar-count">0 activas</span>
+          </div>
+
+          <form id="urgentForm" class="radar-form">
+            <input
+              type="text"
+              id="urgentInput"
+              placeholder="Ej.: Gómez c/ Logística - vence apelación mañana 9 hs"
+              autocomplete="off"
+              maxlength="240"
+              aria-label="Nueva tarea urgente"
+            />
+            <button type="submit" class="btn btn-urgent">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="12" y1="5" x2="12" y2="19" />
+                <line x1="5" y1="12" x2="19" y2="12" />
+              </svg>
+              <span>Agregar</span>
+            </button>
+          </form>
+        </div>
+
+        <div id="urgentList" class="radar-list" aria-live="polite">
+          <!-- Renderizado dinámicamente -->
+        </div>
+      </section>
+
+      <!-- SECCIÓN DE MATERIAS CON PESTAÑAS HORIZONTALES -->
+      <section class="board-section" aria-label="Materias jurídicas">
+        <nav id="materiasTabs" class="materias-tabs" role="tablist" aria-label="Seleccionar materia">
+          <!-- Pestañas renderizadas dinámicamente -->
+        </nav>
+
+        <div id="materiaPanel" class="materia-panel" role="tabpanel" aria-live="polite">
+          <!-- Vista de la materia activa o resultados globales de búsqueda -->
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- MODAL: NUEVA / EDITAR TAREA -->
+  <div id="taskModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="taskModalTitle">
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <div>
+          <span id="taskModalSubtitle" class="modal-eyebrow">Materia</span>
+          <h3 id="taskModalTitle">Nueva Tarea</h3>
+        </div>
+        <button type="button" class="icon-btn modal-close" data-close-modal="taskModal" aria-label="Cerrar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18 6 6 18" />
+            <path d="m6 6 12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <form id="taskForm" class="modal-body">
+        <input type="hidden" id="taskIdInput" />
+        <input type="hidden" id="taskTipoInput" value="materia" />
+        <input type="hidden" id="taskMateriaInput" />
+
+        <div class="form-group">
+          <label for="taskCaratulaInput" id="taskCaratulaLabel">Carátula / Cliente</label>
+          <input
+            type="text"
+            id="taskCaratulaInput"
+            placeholder="Ej.: Pérez, María c/ Obra Social s/ Amparo"
+            maxlength="160"
+            required
+          />
+        </div>
+
+        <div class="form-group" id="taskAccionGroup">
+          <label for="taskAccionInput">Acción concreta a realizar</label>
+          <textarea
+            id="taskAccionInput"
+            rows="3"
+            placeholder="Ej.: Redactar oficio reiteratorio al hospital y subir al sistema"
+            maxlength="500"
+            required
+          ></textarea>
+        </div>
+
+        <div class="form-group" id="taskEstadoGroup">
+          <label>Estado inicial</label>
+          <div class="state-selector" role="radiogroup" aria-label="Estado de la tarea">
+            <label class="state-option">
+              <input type="radio" name="taskEstado" value="pendiente" checked />
+              <span class="state-option-card state-pendiente">
+                <span class="state-dot"></span>
+                <span class="state-option-text">
+                  <strong>Pendiente</strong>
+                  <small>En pausa o por iniciar</small>
+                </span>
+              </span>
+            </label>
+            <label class="state-option">
+              <input type="radio" name="taskEstado" value="a_terminar" />
+              <span class="state-option-card state-a_terminar">
+                <span class="state-dot"></span>
+                <span class="state-option-text">
+                  <strong>A terminar</strong>
+                  <small>Listo para firma o presentación</small>
+                </span>
+              </span>
+            </label>
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" data-close-modal="taskModal">Cancelar</button>
+          <button type="submit" id="taskSubmitBtn" class="btn btn-primary">Guardar tarea</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: HISTORIAL COMPLETADAS -->
+  <div id="historyModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="historyModalTitle">
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <div>
+          <span class="modal-eyebrow">Registro de causas y trámites finalizados</span>
+          <h3 id="historyModalTitle">Historial Completadas</h3>
+        </div>
+        <button type="button" class="icon-btn modal-close" data-close-modal="historyModal" aria-label="Cerrar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18 6 6 18" />
+            <path d="m6 6 12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="modal-toolbar">
+        <div class="search-box search-box-sm">
+          <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="8" />
+            <path d="m21 21-4.3-4.3" />
+          </svg>
+          <input type="text" id="historySearchInput" placeholder="Filtrar historial por carátula, acción o materia..." autocomplete="off" />
+        </div>
+        <select id="historyFilterSelect" class="select-input" aria-label="Filtrar por origen">
+          <option value="todas">Todas las materias y urgencias</option>
+          <option value="urgente">Urgente</option>
+          <option value="laboral">Laboral</option>
+          <option value="civil">Civil y Comercial</option>
+          <option value="familia">Familia</option>
+          <option value="penal">Penal</option>
+          <option value="art">ART</option>
+          <option value="administrativo">Administrativo</option>
+        </select>
+      </div>
+
+      <div id="historyList" class="history-list">
+        <!-- Renderizado dinámicamente -->
+      </div>
+
+      <div class="modal-footer modal-footer-between">
+        <span id="historySummary" class="muted-text">0 tareas completadas</span>
+        <button type="button" class="btn btn-secondary" data-close-modal="historyModal">Cerrar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: RESPALDO JSON (EXPORTAR / IMPORTAR) -->
+  <div id="backupModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="backupModalTitle">
+    <div class="modal-card modal-md">
+      <div class="modal-header">
+        <div>
+          <span class="modal-eyebrow">Seguridad y portabilidad de datos</span>
+          <h3 id="backupModalTitle">Respaldo JSON (Exportar / Importar)</h3>
+        </div>
+        <button type="button" class="icon-btn modal-close" data-close-modal="backupModal" aria-label="Cerrar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18 6 6 18" />
+            <path d="m6 6 12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="modal-body backup-grid">
+        <div class="backup-panel">
+          <div class="backup-panel-icon export-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+          </div>
+          <h4>Exportar JSON</h4>
+          <p>Descargá una copia completa con fecha y hora que incluye tareas urgentes, todas las materias y el historial completado.</p>
+          <div id="backupStatsText" class="backup-stats">0 registros totales</div>
+          <button type="button" id="exportJsonBtn" class="btn btn-primary btn-full">
+            Exportar JSON ahora
+          </button>
+        </div>
+
+        <div class="backup-panel">
+          <div class="backup-panel-icon import-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="17 8 12 3 7 8" />
+              <line x1="12" y1="3" x2="12" y2="15" />
+            </svg>
+          </div>
+          <h4>Importar JSON</h4>
+          <p>Cargá un archivo <code>.json</code> de respaldo previo para restaurar o incorporar esos registros directamente en Firestore.</p>
+          <input type="file" id="importJsonInput" accept=".json,application/json" class="hidden" />
+          <div class="backup-stats">Se actualiza por ID sin duplicar registros existentes</div>
+          <button type="button" id="triggerImportBtn" class="btn btn-secondary btn-full">
+            Seleccionar archivo JSON...
+          </button>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" data-close-modal="backupModal">Cerrar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: ESTADO Y CONFIGURACIÓN DE FIRESTORE -->
+  <div id="cloudModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="cloudModalTitle">
+    <div class="modal-card modal-md">
+      <div class="modal-header">
+        <div>
+          <span class="modal-eyebrow">Persistencia en tiempo real</span>
+          <h3 id="cloudModalTitle">Conexión con Firebase Firestore</h3>
+        </div>
+        <button type="button" class="icon-btn modal-close" data-close-modal="cloudModal" aria-label="Cerrar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18 6 6 18" />
+            <path d="m6 6 12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="modal-body">
+        <div id="cloudDetailBox" class="cloud-detail-box">
+          <!-- Renderizado dinámicamente -->
+        </div>
+
+        <div class="setup-steps">
+          <h4>Cómo conectar tu base de datos Firestore</h4>
+          <ol>
+            <li>Abrí el archivo <code>firebase-config.js</code> en la carpeta del proyecto.</li>
+            <li>Reemplazá los placeholders (<code>apiKey</code>, <code>authDomain</code>, <code>projectId</code>, <code>storageBucket</code>, <code>messagingSenderId</code> y <code>appId</code>) por las credenciales de tu proyecto de Firebase.</li>
+            <li>Verificá que Firestore Database esté creado y habilitado en Firebase Console.</li>
+            <li>Recargá esta página para activar la sincronización en tiempo real.</li>
+          </ol>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <button type="button" class="btn btn-primary" data-close-modal="cloudModal">Entendido</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- CONTENEDOR DE NOTIFICACIONES TOAST -->
+  <div id="toastContainer" class="toast-container" aria-live="polite"></div>
+
+  <!-- FIREBASE SDK (Compatibilidad universal: funciona tanto en servidor web como abriendo index.html local) -->
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+
+  <!-- CONFIGURACIÓN Y LÓGICA DE LA APLICACIÓN -->
+  <script src="firebase-config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
