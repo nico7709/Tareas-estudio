@@ -18,8 +18,10 @@
   const MATERIA_MAP = Object.fromEntries(MATERIAS.map((m) => [m.id, m.nombre]));
 
   const LOCAL_STORAGE_KEY = 'gestor_tareas_estudio_juridico_v1';
+  const LOCAL_AUDIENCIAS_KEY = 'gestor_audiencias_estudio_juridico_v1';
   const ACTIVE_TAB_KEY = 'gestor_tareas_materia_activa';
   const COLLECTION_NAME = window.FIRESTORE_COLLECTION || 'tareas_juridicas';
+  const AUDIENCIAS_COLLECTION = window.FIRESTORE_AUDIENCIAS_COLLECTION || 'audiencias_juridicas';
   const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
   /* ==========================================================================
@@ -36,9 +38,17 @@
     }
   })();
 
+  const todayInit = new Date();
+
   const state = {
     tasks: [],
+    audiencias: [],
+    activeView: 'tareas', // 'tareas' | 'audiencias'
     activeMateria: savedTab,
+    audienciasFilter: 'proximas', // 'proximas' | 'realizadas'
+    calendarYear: todayInit.getFullYear(),
+    calendarMonth: todayInit.getMonth(),
+    selectedCalendarDate: null, // 'YYYY-MM-DD' | null
     searchQuery: '',
     historySearch: '',
     historyFilter: 'todas',
@@ -47,6 +57,7 @@
     cloudMessage: '',
     db: null,
     unsubscribe: null,
+    unsubscribeAudiencias: null,
     isOnline: navigator.onLine
   };
 
@@ -60,6 +71,8 @@
     searchInput: document.getElementById('searchInput'),
     searchCount: document.getElementById('searchCount'),
     clearSearchBtn: document.getElementById('clearSearchBtn'),
+    toggleAudienciasBtn: document.getElementById('toggleAudienciasBtn'),
+    audienciasWeekBadge: document.getElementById('audienciasWeekBadge'),
     openHistoryBtn: document.getElementById('openHistoryBtn'),
     historyCountBadge: document.getElementById('historyCountBadge'),
     openBackupBtn: document.getElementById('openBackupBtn'),
@@ -69,6 +82,24 @@
     alertBannerMessage: document.getElementById('alertBannerMessage'),
     alertConfigBtn: document.getElementById('alertConfigBtn'),
     alertDismissBtn: document.getElementById('alertDismissBtn'),
+
+    tasksView: document.getElementById('tasksView'),
+    audienciasView: document.getElementById('audienciasView'),
+    backToTasksBtn: document.getElementById('backToTasksBtn'),
+    audienciasTopSummary: document.getElementById('audienciasTopSummary'),
+    calendarMonthLabel: document.getElementById('calendarMonthLabel'),
+    calendarTodayBtn: document.getElementById('calendarTodayBtn'),
+    calendarPrevBtn: document.getElementById('calendarPrevBtn'),
+    calendarNextBtn: document.getElementById('calendarNextBtn'),
+    calendarGrid: document.getElementById('calendarGrid'),
+    clearCalendarDateBtn: document.getElementById('clearCalendarDateBtn'),
+    audienciasListTitle: document.getElementById('audienciasListTitle'),
+    audienciasListCount: document.getElementById('audienciasListCount'),
+    newAudienciaPanelBtn: document.getElementById('newAudienciaPanelBtn'),
+    audienciasDateBanner: document.getElementById('audienciasDateBanner'),
+    audienciasDateBannerText: document.getElementById('audienciasDateBannerText'),
+    showAllAudienciasBtn: document.getElementById('showAllAudienciasBtn'),
+    audienciasList: document.getElementById('audienciasList'),
 
     urgentForm: document.getElementById('urgentForm'),
     urgentInput: document.getElementById('urgentInput'),
@@ -92,6 +123,18 @@
     taskEstadoGroup: document.getElementById('taskEstadoGroup'),
     taskSubmitBtn: document.getElementById('taskSubmitBtn'),
 
+    audienciaModal: document.getElementById('audienciaModal'),
+    audienciaModalTitle: document.getElementById('audienciaModalTitle'),
+    audienciaForm: document.getElementById('audienciaForm'),
+    audIdInput: document.getElementById('audIdInput'),
+    audFechaInput: document.getElementById('audFechaInput'),
+    audHoraInput: document.getElementById('audHoraInput'),
+    audCaratulaInput: document.getElementById('audCaratulaInput'),
+    audTipoInput: document.getElementById('audTipoInput'),
+    audEnlaceGroup: document.getElementById('audEnlaceGroup'),
+    audEnlaceInput: document.getElementById('audEnlaceInput'),
+    audSubmitBtn: document.getElementById('audSubmitBtn'),
+
     historyModal: document.getElementById('historyModal'),
     historySearchInput: document.getElementById('historySearchInput'),
     historyFilterSelect: document.getElementById('historyFilterSelect'),
@@ -114,9 +157,107 @@
      UTILIDADES
      ========================================================================== */
 
-  function generateId() {
+  function generateId(prefix = 'tarea') {
     const rand = Math.random().toString(36).slice(2, 8);
-    return `tarea_${Date.now()}_${rand}`;
+    return `${prefix}_${Date.now()}_${rand}`;
+  }
+
+  function pad2(n) {
+    return String(n).padStart(2, '0');
+  }
+
+  function getLocalDateStr(date = new Date()) {
+    return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+  }
+
+  function parseDateStr(dateStr) {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateStr ?? '').trim());
+    if (!match) return null;
+    const y = Number(match[1]);
+    const m = Number(match[2]);
+    const d = Number(match[3]);
+    if (m < 1 || m > 12 || d < 1 || d > 31) return null;
+    return { y, m, d };
+  }
+
+  function diffCalendarDays(targetDateStr, baseDateStr = getLocalDateStr()) {
+    const t = parseDateStr(targetDateStr);
+    const b = parseDateStr(baseDateStr);
+    if (!t || !b) return 0;
+    const utcTarget = Date.UTC(t.y, t.m - 1, t.d);
+    const utcBase = Date.UTC(b.y, b.m - 1, b.d);
+    return Math.round((utcTarget - utcBase) / MS_PER_DAY);
+  }
+
+  function formatAudienciaDateShort(dateStr) {
+    const parts = parseDateStr(dateStr);
+    if (!parts) return dateStr;
+    const date = new Date(parts.y, parts.m - 1, parts.d);
+    return date.toLocaleDateString('es-AR', {
+      weekday: 'short',
+      day: '2-digit',
+      month: '2-digit'
+    });
+  }
+
+  function formatAudienciaDateLong(dateStr) {
+    const parts = parseDateStr(dateStr);
+    if (!parts) return dateStr;
+    const date = new Date(parts.y, parts.m - 1, parts.d);
+    return date.toLocaleDateString('es-AR', {
+      weekday: 'long',
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric'
+    });
+  }
+
+  function isValidHttpUrl(text) {
+    return /^https?:\/\/\S+$/i.test(String(text ?? '').trim());
+  }
+
+  function sanitizeAudiencia(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+
+    const fecha = String(raw.fecha ?? '').trim();
+    if (!parseDateStr(fecha)) return null;
+
+    const rawHora = String(raw.hora ?? '09:00').trim();
+    const hora = /^\d{2}:\d{2}$/.test(rawHora) ? rawHora : '09:00';
+    const caratula = String(raw.caratula ?? '').trim();
+    const tipoOrganismo = String(raw.tipoOrganismo ?? raw.tipo ?? '').trim();
+
+    if (!caratula && !tipoOrganismo) return null;
+
+    const modalidad = raw.modalidad === 'virtual' ? 'virtual' : 'presencial';
+    const enlaceSala = modalidad === 'virtual' ? String(raw.enlaceSala ?? '').trim() : '';
+    const realizada = Boolean(raw.realizada);
+    const createdAt = normalizeTimestamp(raw.createdAt, Date.now());
+    const updatedAt = normalizeTimestamp(raw.updatedAt, createdAt);
+    const completedAt = realizada ? normalizeTimestamp(raw.completedAt, updatedAt) : null;
+
+    return {
+      id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : generateId('aud'),
+      fecha,
+      hora,
+      caratula: caratula || tipoOrganismo,
+      tipoOrganismo: caratula ? tipoOrganismo : '',
+      modalidad,
+      enlaceSala,
+      realizada,
+      createdAt,
+      updatedAt,
+      completedAt
+    };
+  }
+
+  function getUpcoming7DaysCount() {
+    const todayStr = getLocalDateStr();
+    return state.audiencias.filter((aud) => {
+      if (aud.realizada) return false;
+      const diff = diffCalendarDays(aud.fecha, todayStr);
+      return diff >= 0 && diff <= 7;
+    }).length;
   }
 
   function escapeHtml(str) {
@@ -456,6 +597,28 @@
     }
   }
 
+  function loadLocalAudiencias() {
+    try {
+      const raw = localStorage.getItem(LOCAL_AUDIENCIAS_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      return parsed.map(sanitizeAudiencia).filter(Boolean);
+    } catch (err) {
+      console.error('Error leyendo audiencias locales:', err);
+      return [];
+    }
+  }
+
+  function saveLocalAudiencias(audiencias) {
+    try {
+      localStorage.setItem(LOCAL_AUDIENCIAS_KEY, JSON.stringify(audiencias));
+    } catch (err) {
+      console.error('Error guardando audiencias locales:', err);
+      showToast('No se pudieron guardar las audiencias localmente.', 'error');
+    }
+  }
+
   function initStorage() {
     const config = window.FIREBASE_CONFIG;
     const configReady = hasValidFirebaseConfig(config);
@@ -464,6 +627,7 @@
     if (!configReady) {
       state.mode = 'local';
       state.tasks = loadLocalTasks();
+      state.audiencias = loadLocalAudiencias();
       setCloudStatus(
         'local',
         'Modo local · Configurar Firestore',
@@ -476,6 +640,7 @@
     if (!sdkReady) {
       state.mode = 'local';
       state.tasks = loadLocalTasks();
+      state.audiencias = loadLocalAudiencias();
       setCloudStatus(
         'offline',
         'Sin SDK de Firebase · Modo local',
@@ -483,7 +648,7 @@
       );
       showAlertBanner(
         'Sin conexión con los servidores de Firebase',
-        'Se activó el respaldo local temporal para que puedas seguir viendo tus tareas.',
+        'Se activó el respaldo local temporal para que puedas seguir viendo tus tareas y audiencias.',
         false
       );
       renderAll();
@@ -506,7 +671,7 @@
       setCloudStatus(
         'offline',
         'Conectando a Firestore...',
-        `Conectando con el proyecto "${config.projectId}" (colección "${COLLECTION_NAME}").`
+        `Conectando con el proyecto "${config.projectId}" (colecciones "${COLLECTION_NAME}" y "${AUDIENCIAS_COLLECTION}").`
       );
 
       state.unsubscribe = db.collection(COLLECTION_NAME).onSnapshot(
@@ -527,21 +692,46 @@
               'Estás sin internet. Los cambios se guardarán en caché y se sincronizarán automáticamente al reconectar.'
             );
           } else {
-            hideAlertBanner();
+            if (!state.audienciasError) hideAlertBanner();
             setCloudStatus(
               'connected',
               'Firestore conectado',
-              `Sincronización en tiempo real activa con el proyecto "${config.projectId}" (colección "${COLLECTION_NAME}").`
+              `Sincronización en tiempo real activa con el proyecto "${config.projectId}" (colecciones "${COLLECTION_NAME}" y "${AUDIENCIAS_COLLECTION}").`
             );
           }
 
           renderAll();
         },
         (error) => {
-          console.error('Error en suscripción Firestore:', error);
+          console.error('Error en suscripción Firestore (tareas):', error);
           const friendly = explainFirestoreError(error);
           setCloudStatus('error', 'Error de Firestore', `${friendly.title}: ${friendly.message}`);
           showAlertBanner(friendly.title, friendly.message, true);
+        }
+      );
+
+      state.unsubscribeAudiencias = db.collection(AUDIENCIAS_COLLECTION).onSnapshot(
+        { includeMetadataChanges: true },
+        (snapshot) => {
+          state.audienciasError = false;
+          const loaded = [];
+          snapshot.forEach((doc) => {
+            const normalized = sanitizeAudiencia({ id: doc.id, ...doc.data() });
+            if (normalized) loaded.push(normalized);
+          });
+
+          state.audiencias = loaded;
+          renderAll();
+        },
+        (error) => {
+          state.audienciasError = true;
+          console.error('Error en suscripción Firestore (audiencias):', error);
+          const friendly = explainFirestoreError(error);
+          showAlertBanner(
+            `${friendly.title} (${AUDIENCIAS_COLLECTION})`,
+            friendly.message,
+            true
+          );
         }
       );
     } catch (error) {
@@ -549,6 +739,7 @@
       const friendly = explainFirestoreError(error);
       state.mode = 'local';
       state.tasks = loadLocalTasks();
+      state.audiencias = loadLocalAudiencias();
       setCloudStatus('error', 'Error de configuración', friendly.message);
       showAlertBanner(friendly.title, friendly.message, true);
       renderAll();
@@ -634,6 +825,7 @@
   }
 
   async function importTasksBulk(importedTasks) {
+    if (importedTasks.length === 0) return;
     if (state.mode === 'firestore' && state.db) {
       const CHUNK_SIZE = 400; // Límite de Firestore batch es 500 operaciones
       for (let i = 0; i < importedTasks.length; i += CHUNK_SIZE) {
@@ -651,6 +843,141 @@
       state.tasks = Array.from(map.values());
       saveLocalTasks(state.tasks);
       renderAll();
+    }
+  }
+
+  /* ==========================================================================
+     OPERACIONES CRUD DE AUDIENCIAS (FIRESTORE / LOCAL)
+     ========================================================================== */
+
+  async function persistAudiencia(aud) {
+    const clean = sanitizeAudiencia(aud);
+    if (!clean) return;
+
+    if (state.mode === 'firestore' && state.db) {
+      try {
+        await state.db.collection(AUDIENCIAS_COLLECTION).doc(clean.id).set(clean, { merge: true });
+      } catch (error) {
+        console.error('Error guardando audiencia en Firestore:', error);
+        const friendly = explainFirestoreError(error);
+        showAlertBanner(friendly.title, friendly.message, true);
+        showToast(friendly.title, 'error');
+        throw error;
+      }
+    } else {
+      const idx = state.audiencias.findIndex((a) => a.id === clean.id);
+      if (idx >= 0) {
+        state.audiencias[idx] = clean;
+      } else {
+        state.audiencias.push(clean);
+      }
+      saveLocalAudiencias(state.audiencias);
+      renderAll();
+    }
+  }
+
+  async function updateAudienciaFields(audId, patch) {
+    const current = state.audiencias.find((a) => a.id === audId);
+    if (!current) return;
+
+    const updated = {
+      ...current,
+      ...patch,
+      updatedAt: Date.now()
+    };
+
+    if (state.mode === 'firestore' && state.db) {
+      try {
+        await state.db.collection(AUDIENCIAS_COLLECTION).doc(audId).set(updated, { merge: true });
+      } catch (error) {
+        console.error('Error actualizando audiencia en Firestore:', error);
+        const friendly = explainFirestoreError(error);
+        showAlertBanner(friendly.title, friendly.message, true);
+        showToast(friendly.title, 'error');
+        throw error;
+      }
+    } else {
+      const idx = state.audiencias.findIndex((a) => a.id === audId);
+      if (idx >= 0) {
+        state.audiencias[idx] = updated;
+        saveLocalAudiencias(state.audiencias);
+        renderAll();
+      }
+    }
+  }
+
+  async function deleteAudienciaPermanently(audId) {
+    if (state.mode === 'firestore' && state.db) {
+      try {
+        await state.db.collection(AUDIENCIAS_COLLECTION).doc(audId).delete();
+      } catch (error) {
+        console.error('Error eliminando audiencia en Firestore:', error);
+        const friendly = explainFirestoreError(error);
+        showAlertBanner(friendly.title, friendly.message, true);
+        showToast(friendly.title, 'error');
+        throw error;
+      }
+    } else {
+      state.audiencias = state.audiencias.filter((a) => a.id !== audId);
+      saveLocalAudiencias(state.audiencias);
+      renderAll();
+    }
+  }
+
+  async function importAudienciasBulk(importedAudiencias) {
+    if (importedAudiencias.length === 0) return;
+    if (state.mode === 'firestore' && state.db) {
+      const CHUNK_SIZE = 400;
+      for (let i = 0; i < importedAudiencias.length; i += CHUNK_SIZE) {
+        const chunk = importedAudiencias.slice(i, i + CHUNK_SIZE);
+        const batch = state.db.batch();
+        chunk.forEach((aud) => {
+          const ref = state.db.collection(AUDIENCIAS_COLLECTION).doc(aud.id);
+          batch.set(ref, aud, { merge: true });
+        });
+        await batch.commit();
+      }
+    } else {
+      const map = new Map(state.audiencias.map((a) => [a.id, a]));
+      importedAudiencias.forEach((aud) => map.set(aud.id, aud));
+      state.audiencias = Array.from(map.values());
+      saveLocalAudiencias(state.audiencias);
+      renderAll();
+    }
+  }
+
+  async function toggleAudienciaRealizada(audId, markDone) {
+    const aud = state.audiencias.find((a) => a.id === audId);
+    if (!aud) return;
+
+    try {
+      await updateAudienciaFields(audId, {
+        realizada: markDone,
+        completedAt: markDone ? Date.now() : null
+      });
+      showToast(
+        markDone ? 'Audiencia marcada como realizada.' : 'Audiencia restaurada a próximas.',
+        'success'
+      );
+    } catch (_) {
+      // Ya notificado
+    }
+  }
+
+  async function handleDeleteAudiencia(audId) {
+    const aud = state.audiencias.find((a) => a.id === audId);
+    if (!aud) return;
+
+    const confirmed = window.confirm(
+      `¿Eliminar la audiencia "${aud.caratula}" (${formatAudienciaDateShort(aud.fecha)} · ${aud.hora} hs)?\n\nEsta acción no se puede deshacer.`
+    );
+    if (!confirmed) return;
+
+    try {
+      await deleteAudienciaPermanently(audId);
+      showToast('Audiencia eliminada.', 'warning');
+    } catch (_) {
+      // Ya notificado
     }
   }
 
@@ -790,16 +1117,17 @@
 
   function exportBackupJson() {
     const now = new Date();
-    const pad = (n) => String(n).padStart(2, '0');
-    const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}_${pad(now.getHours())}-${pad(now.getMinutes())}`;
+    const stamp = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}_${pad2(now.getHours())}-${pad2(now.getMinutes())}`;
     const filename = `respaldo-estudio-juridico-${stamp}.json`;
 
     const payload = {
       app: 'gestor-tareas-estudio-juridico',
-      version: 1,
+      version: 2,
       exportedAt: now.toISOString(),
       totalTareas: state.tasks.length,
-      tareas: state.tasks
+      totalAudiencias: state.audiencias.length,
+      tareas: state.tasks,
+      audiencias: state.audiencias
     };
 
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
@@ -812,7 +1140,7 @@
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
 
-    showToast(`Respaldo exportado (${state.tasks.length} tareas).`, 'success');
+    showToast(`Respaldo exportado (${state.tasks.length} tareas y ${state.audiencias.length} audiencias).`, 'success');
   }
 
   async function handleImportJsonFile(file) {
@@ -821,24 +1149,34 @@
     try {
       const text = await file.text();
       const parsed = JSON.parse(text);
-      const rawList = Array.isArray(parsed)
+      const rawTasks = Array.isArray(parsed)
         ? parsed
         : (parsed && Array.isArray(parsed.tareas) ? parsed.tareas : null);
+      const rawAudiencias = (!Array.isArray(parsed) && parsed && Array.isArray(parsed.audiencias))
+        ? parsed.audiencias
+        : null;
 
-      if (!rawList) {
+      if (!rawTasks && !rawAudiencias) {
         showToast('El archivo JSON no tiene un formato de respaldo válido.', 'error');
         return;
       }
 
-      const validTasks = rawList.map(sanitizeTask).filter(Boolean);
-      if (validTasks.length === 0) {
-        showToast('El archivo seleccionado no contiene tareas válidas para importar.', 'warning');
+      const validTasks = rawTasks ? rawTasks.map(sanitizeTask).filter(Boolean) : [];
+      const validAudiencias = rawAudiencias ? rawAudiencias.map(sanitizeAudiencia).filter(Boolean) : [];
+
+      if (validTasks.length === 0 && validAudiencias.length === 0) {
+        showToast('El archivo seleccionado no contiene tareas ni audiencias válidas para importar.', 'warning');
         return;
       }
 
-      await importTasksBulk(validTasks);
+      if (validTasks.length > 0) await importTasksBulk(validTasks);
+      if (validAudiencias.length > 0) await importAudienciasBulk(validAudiencias);
+
       const destino = state.mode === 'firestore' ? 'Firestore' : 'el almacenamiento local';
-      showToast(`Se importaron ${validTasks.length} tareas en ${destino}.`, 'success');
+      const parts = [];
+      if (validTasks.length > 0) parts.push(`${validTasks.length} ${validTasks.length === 1 ? 'tarea' : 'tareas'}`);
+      if (validAudiencias.length > 0) parts.push(`${validAudiencias.length} ${validAudiencias.length === 1 ? 'audiencia' : 'audiencias'}`);
+      showToast(`Se importaron ${parts.join(' y ')} en ${destino}.`, 'success');
       closeModal('backupModal');
     } catch (error) {
       console.error('Error importando respaldo JSON:', error);
@@ -866,11 +1204,38 @@
     return haystack.includes(q);
   }
 
+  function matchesAudienciaSearch(aud, query) {
+    const q = normalizeText(query);
+    if (!q) return true;
+    const modLabel = aud.modalidad === 'virtual' ? 'virtual zoom' : 'presencial';
+    const haystack = normalizeText(`${aud.caratula} ${aud.tipoOrganismo} ${aud.enlaceSala} ${modLabel} ${aud.fecha} ${aud.hora}`);
+    return haystack.includes(q);
+  }
+
+  function setActiveView(view) {
+    state.activeView = view === 'audiencias' ? 'audiencias' : 'tareas';
+    const isAud = state.activeView === 'audiencias';
+
+    dom.tasksView.classList.toggle('hidden', isAud);
+    dom.audienciasView.classList.toggle('hidden', !isAud);
+    dom.toggleAudienciasBtn.classList.toggle('is-active', isAud);
+    dom.toggleAudienciasBtn.setAttribute('aria-pressed', isAud ? 'true' : 'false');
+    dom.searchInput.placeholder = isAud
+      ? 'Buscar audiencias por carátula, organismo o fecha...'
+      : 'Buscar por apellido, cliente, expediente o acción...';
+
+    renderAll();
+  }
+
   function renderAll() {
     renderHeaderMeta();
-    renderRadar();
-    renderMateriasTabs();
-    renderMateriaPanel();
+    if (state.activeView === 'audiencias') {
+      renderAudienciasSection();
+    } else {
+      renderRadar();
+      renderMateriasTabs();
+      renderMateriaPanel();
+    }
     renderBackupStats();
     if (!dom.historyModal.classList.contains('hidden')) {
       renderHistoryList();
@@ -881,11 +1246,18 @@
     const completedCount = state.tasks.filter((t) => t.completada).length;
     dom.historyCountBadge.textContent = String(completedCount);
 
+    const upcoming7 = getUpcoming7DaysCount();
+    dom.audienciasWeekBadge.textContent = String(upcoming7);
+    dom.audienciasWeekBadge.classList.toggle('has-upcoming', upcoming7 > 0);
+    dom.audienciasTopSummary.textContent = `${upcoming7} ${upcoming7 === 1 ? 'audiencia' : 'audiencias'} en los próximos 7 días`;
+
     const hasQuery = state.searchQuery.trim().length > 0;
     dom.clearSearchBtn.classList.toggle('hidden', !hasQuery);
 
     if (hasQuery) {
-      const activeMatches = state.tasks.filter((t) => !t.completada && matchesSearch(t, state.searchQuery)).length;
+      const activeMatches = state.activeView === 'audiencias'
+        ? state.audiencias.filter((a) => matchesAudienciaSearch(a, state.searchQuery)).length
+        : state.tasks.filter((t) => !t.completada && matchesSearch(t, state.searchQuery)).length;
       dom.searchCount.textContent = `${activeMatches} ${activeMatches === 1 ? 'resultado' : 'resultados'}`;
       dom.searchCount.classList.remove('hidden');
     } else {
@@ -1244,7 +1616,260 @@
   function renderBackupStats() {
     const active = state.tasks.filter((t) => !t.completada).length;
     const completed = state.tasks.length - active;
-    dom.backupStatsText.textContent = `${state.tasks.length} registros totales (${active} activas · ${completed} completadas)`;
+    const audProximas = state.audiencias.filter((a) => !a.realizada).length;
+    dom.backupStatsText.textContent = `${state.tasks.length} tareas (${active} activas · ${completed} completadas) · ${state.audiencias.length} audiencias (${audProximas} próximas)`;
+  }
+
+  /* ==========================================================================
+     RENDERIZADO DE AUDIENCIAS (CALENDARIO + LISTA CRONOLÓGICA)
+     ========================================================================== */
+
+  function renderAudienciasSection() {
+    renderAudienciasCalendar();
+    renderAudienciasList();
+  }
+
+  function renderAudienciasCalendar() {
+    const year = state.calendarYear;
+    const month = state.calendarMonth;
+    const todayStr = getLocalDateStr();
+
+    const monthDate = new Date(year, month, 1);
+    const rawMonthLabel = monthDate.toLocaleDateString('es-AR', {
+      month: 'long',
+      year: 'numeric'
+    });
+    dom.calendarMonthLabel.textContent = rawMonthLabel.charAt(0).toUpperCase() + rawMonthLabel.slice(1);
+
+    // Agrupamos audiencias por fecha para mostrar indicadores visuales
+    const byDate = new Map();
+    state.audiencias.forEach((aud) => {
+      if (!byDate.has(aud.fecha)) {
+        byDate.set(aud.fecha, { pending: 0, done: 0 });
+      }
+      const entry = byDate.get(aud.fecha);
+      if (aud.realizada) entry.done += 1;
+      else entry.pending += 1;
+    });
+
+    // Lunes = 0 .. Domingo = 6
+    const firstDayOfWeek = (monthDate.getDay() + 6) % 7;
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const totalCells = Math.ceil((firstDayOfWeek + daysInMonth) / 7) * 7;
+
+    const cellsHtml = [];
+    for (let i = 0; i < totalCells; i += 1) {
+      const cellDate = new Date(year, month, 1 - firstDayOfWeek + i);
+      const cellStr = getLocalDateStr(cellDate);
+      const isOutside = cellDate.getMonth() !== month;
+      const isToday = cellStr === todayStr;
+      const isSelected = cellStr === state.selectedCalendarDate;
+      const counts = byDate.get(cellStr);
+
+      let indicatorHtml = '';
+      if (counts) {
+        if (counts.pending > 0) {
+          const dotClass = isToday ? 'cal-dot dot-urgent-today' : 'cal-dot';
+          indicatorHtml = counts.pending > 1
+            ? `<span class="${dotClass}"></span><span class="cal-count-mini">${counts.pending}</span>`
+            : `<span class="${dotClass}"></span>`;
+        } else if (counts.done > 0) {
+          indicatorHtml = `<span class="cal-dot dot-done-only"></span>`;
+        }
+      }
+
+      const classes = [
+        'cal-day',
+        isOutside ? 'is-outside' : '',
+        isToday ? 'is-today' : '',
+        isSelected ? 'is-selected' : ''
+      ].filter(Boolean).join(' ');
+
+      const tooltip = counts
+        ? `${formatAudienciaDateShort(cellStr)} — ${counts.pending} próximas, ${counts.done} realizadas`
+        : formatAudienciaDateShort(cellStr);
+
+      cellsHtml.push(`
+        <button
+          type="button"
+          class="${classes}"
+          data-action="select-cal-date"
+          data-date="${cellStr}"
+          title="${escapeHtml(tooltip)}"
+          aria-pressed="${isSelected ? 'true' : 'false'}"
+        >
+          <span>${cellDate.getDate()}</span>
+          <span class="cal-day-indicators">${indicatorHtml}</span>
+        </button>
+      `);
+    }
+
+    dom.calendarGrid.innerHTML = cellsHtml.join('');
+    dom.clearCalendarDateBtn.classList.toggle('hidden', !state.selectedCalendarDate);
+  }
+
+  function renderAudienciasList() {
+    const todayStr = getLocalDateStr();
+    const isRealizadas = state.audienciasFilter === 'realizadas';
+    const selectedDate = state.selectedCalendarDate;
+    const query = state.searchQuery.trim();
+
+    // Actualizamos pestañas del filtro Próximas / Realizadas
+    document.querySelectorAll('[data-aud-filter]').forEach((btn) => {
+      const active = btn.dataset.audFilter === state.audienciasFilter;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+
+    let items = state.audiencias.filter((aud) => (isRealizadas ? aud.realizada : !aud.realizada));
+
+    if (selectedDate) {
+      items = items.filter((aud) => aud.fecha === selectedDate);
+    }
+
+    if (query) {
+      items = items.filter((aud) => matchesAudienciaSearch(aud, query));
+    }
+
+    items.sort((a, b) => {
+      const keyA = `${a.fecha} ${a.hora}`;
+      const keyB = `${b.fecha} ${b.hora}`;
+      return isRealizadas ? keyB.localeCompare(keyA) : keyA.localeCompare(keyB);
+    });
+
+    dom.audienciasListTitle.textContent = isRealizadas
+      ? 'Audiencias Realizadas'
+      : 'Próximas Audiencias';
+    dom.audienciasListCount.textContent = String(items.length);
+
+    if (selectedDate) {
+      const label = formatAudienciaDateLong(selectedDate);
+      dom.audienciasDateBannerText.textContent = `Filtrando fecha: ${label.charAt(0).toUpperCase()}${label.slice(1)}`;
+      dom.audienciasDateBanner.classList.remove('hidden');
+    } else {
+      dom.audienciasDateBanner.classList.add('hidden');
+    }
+
+    if (items.length === 0) {
+      let emptyMsg = isRealizadas
+        ? 'Todavía no hay audiencias marcadas como realizadas.'
+        : 'No hay audiencias próximas cargadas.';
+
+      if (selectedDate) {
+        emptyMsg = `No hay audiencias ${isRealizadas ? 'realizadas' : 'próximas'} para el ${formatAudienciaDateShort(selectedDate)}.`;
+      } else if (query) {
+        emptyMsg = `No se encontraron audiencias que coincidan con «${query}».`;
+      }
+
+      dom.audienciasList.innerHTML = `
+        <div class="column-empty">
+          <span>${escapeHtml(emptyMsg)}</span>
+          ${!isRealizadas
+            ? `<button type="button" class="btn btn-secondary" data-action="new-audiencia">+ Agendar audiencia</button>`
+            : ''}
+        </div>
+      `;
+      return;
+    }
+
+    dom.audienciasList.innerHTML = items.map((aud) => {
+      const diff = diffCalendarDays(aud.fecha, todayStr);
+      let dayTagHtml = '';
+      let cardStateClass = '';
+
+      if (aud.realizada) {
+        cardStateClass = 'is-done-card';
+        dayTagHtml = `<span class="aud-day-tag">Realizada</span>`;
+      } else if (diff === 0) {
+        cardStateClass = 'is-today-card';
+        dayTagHtml = `<span class="aud-day-tag tag-hoy">HOY</span>`;
+      } else if (diff === 1) {
+        cardStateClass = 'is-tomorrow-card';
+        dayTagHtml = `<span class="aud-day-tag tag-manana">MAÑANA</span>`;
+      } else if (diff < 0) {
+        cardStateClass = 'is-past-card';
+        dayTagHtml = `<span class="aud-day-tag tag-pasada">Pasada</span>`;
+      } else {
+        dayTagHtml = `<span class="aud-day-tag">En ${diff} días</span>`;
+      }
+
+      const isVirtual = aud.modalidad === 'virtual';
+      const modPillHtml = isVirtual
+        ? `
+          <span class="mod-pill pill-virtual">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polygon points="23 7 16 12 23 17 23 7" />
+              <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
+            </svg>
+            <span>Virtual / Zoom</span>
+          </span>
+        `
+        : `
+          <span class="mod-pill pill-presencial">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
+              <circle cx="12" cy="10" r="3" />
+            </svg>
+            <span>Presencial</span>
+          </span>
+        `;
+
+      let enlaceHtml = '';
+      if (isVirtual && aud.enlaceSala) {
+        enlaceHtml = isValidHttpUrl(aud.enlaceSala)
+          ? `<a href="${escapeHtml(aud.enlaceSala)}" target="_blank" rel="noopener noreferrer" class="aud-link-btn">Abrir sala ↗</a>`
+          : `<span class="aud-sala-text">${highlightMatch(aud.enlaceSala, query)}</span>`;
+      }
+
+      const doneBtnHtml = aud.realizada
+        ? `<button type="button" class="btn-restore" data-action="reopen-audiencia" data-aud-id="${escapeHtml(aud.id)}">Restaurar</button>`
+        : `
+          <button type="button" class="btn-urgent-done" data-action="done-audiencia" data-aud-id="${escapeHtml(aud.id)}" title="Marcar como realizada">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="20 6 9 17 4 12" />
+            </svg>
+            <span>Realizada</span>
+          </button>
+        `;
+
+      return `
+        <article class="audiencia-card ${cardStateClass}" data-aud-id="${escapeHtml(aud.id)}">
+          <div class="aud-datetime-col">
+            ${dayTagHtml}
+            <div class="aud-hora">${escapeHtml(aud.hora)} hs</div>
+            <div class="aud-fecha-sub">${escapeHtml(formatAudienciaDateShort(aud.fecha))}</div>
+          </div>
+
+          <div class="aud-main-col">
+            <h4 class="aud-caratula">${highlightMatch(aud.caratula, query)}</h4>
+            <p class="aud-tipo">${highlightMatch(aud.tipoOrganismo, query)}</p>
+            <div class="aud-meta-row">
+              ${modPillHtml}
+              ${enlaceHtml}
+            </div>
+          </div>
+
+          <div class="aud-actions-col">
+            ${doneBtnHtml}
+            <button type="button" class="icon-btn" data-action="edit-audiencia" data-aud-id="${escapeHtml(aud.id)}" title="Editar audiencia" aria-label="Editar audiencia">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 20h9" />
+                <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
+              </svg>
+            </button>
+            <button type="button" class="icon-btn btn-delete" data-action="delete-audiencia" data-aud-id="${escapeHtml(aud.id)}" title="Eliminar audiencia" aria-label="Eliminar audiencia">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="3 6 5 6 21 6" />
+                <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                <path d="M10 11v6" />
+                <path d="M14 11v6" />
+                <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
+              </svg>
+            </button>
+          </div>
+        </article>
+      `;
+    }).join('');
   }
 
   function renderCloudModalDetails() {
@@ -1375,11 +2000,199 @@
     }
   }
 
+  function updateAudienciaModalidadField() {
+    const selected = dom.audienciaForm.querySelector('input[name="audModalidad"]:checked');
+    const isVirtual = selected && selected.value === 'virtual';
+    dom.audEnlaceGroup.classList.toggle('hidden', !isVirtual);
+  }
+
+  function openNewAudienciaModal() {
+    dom.audIdInput.value = '';
+    dom.audienciaModalTitle.textContent = 'Nueva Audiencia';
+    dom.audFechaInput.value = state.selectedCalendarDate || getLocalDateStr();
+    dom.audHoraInput.value = '09:30';
+    dom.audCaratulaInput.value = '';
+    dom.audTipoInput.value = '';
+    dom.audEnlaceInput.value = '';
+    dom.audSubmitBtn.textContent = 'Guardar audiencia';
+
+    const radio = dom.audienciaForm.querySelector('input[name="audModalidad"][value="presencial"]');
+    if (radio) radio.checked = true;
+    updateAudienciaModalidadField();
+
+    openModal('audienciaModal');
+    setTimeout(() => dom.audCaratulaInput.focus(), 40);
+  }
+
+  function openEditAudienciaModal(audId) {
+    const aud = state.audiencias.find((a) => a.id === audId);
+    if (!aud) return;
+
+    dom.audIdInput.value = aud.id;
+    dom.audienciaModalTitle.textContent = 'Editar Audiencia';
+    dom.audFechaInput.value = aud.fecha;
+    dom.audHoraInput.value = aud.hora;
+    dom.audCaratulaInput.value = aud.caratula;
+    dom.audTipoInput.value = aud.tipoOrganismo;
+    dom.audEnlaceInput.value = aud.enlaceSala || '';
+    dom.audSubmitBtn.textContent = 'Guardar cambios';
+
+    const radio = dom.audienciaForm.querySelector(`input[name="audModalidad"][value="${aud.modalidad}"]`);
+    if (radio) radio.checked = true;
+    updateAudienciaModalidadField();
+
+    openModal('audienciaModal');
+    setTimeout(() => dom.audCaratulaInput.focus(), 40);
+  }
+
+  async function handleAudienciaFormSubmit(event) {
+    event.preventDefault();
+
+    const id = dom.audIdInput.value.trim();
+    const fecha = dom.audFechaInput.value.trim();
+    const hora = dom.audHoraInput.value.trim();
+    const caratula = dom.audCaratulaInput.value.trim();
+    const tipoOrganismo = dom.audTipoInput.value.trim();
+    const selectedMod = dom.audienciaForm.querySelector('input[name="audModalidad"]:checked');
+    const modalidad = selectedMod && selectedMod.value === 'virtual' ? 'virtual' : 'presencial';
+    const enlaceSala = modalidad === 'virtual' ? dom.audEnlaceInput.value.trim() : '';
+
+    if (!fecha || !hora || !caratula || !tipoOrganismo) return;
+
+    try {
+      if (id) {
+        await updateAudienciaFields(id, { fecha, hora, caratula, tipoOrganismo, modalidad, enlaceSala });
+        showToast('Audiencia actualizada correctamente.', 'success');
+      } else {
+        const now = Date.now();
+        await persistAudiencia({
+          id: generateId('aud'),
+          fecha,
+          hora,
+          caratula,
+          tipoOrganismo,
+          modalidad,
+          enlaceSala,
+          realizada: false,
+          createdAt: now,
+          updatedAt: now,
+          completedAt: null
+        });
+        showToast('Audiencia agendada.', 'success');
+      }
+
+      // Movemos el calendario al mes de la audiencia guardada para que quede visible
+      const parts = parseDateStr(fecha);
+      if (parts) {
+        state.calendarYear = parts.y;
+        state.calendarMonth = parts.m - 1;
+      }
+
+      closeModal('audienciaModal');
+      if (state.activeView === 'audiencias') {
+        renderAudienciasSection();
+      }
+    } catch (_) {
+      // Ya notificado
+    }
+  }
+
   /* ==========================================================================
      EVENTOS Y ATAJOS
      ========================================================================== */
 
   function bindEvents() {
+    // Navegación Tareas <-> Audiencias
+    dom.toggleAudienciasBtn.addEventListener('click', () => {
+      setActiveView(state.activeView === 'audiencias' ? 'tareas' : 'audiencias');
+    });
+
+    dom.backToTasksBtn.addEventListener('click', () => {
+      setActiveView('tareas');
+    });
+
+    // Calendario mensual de Audiencias
+    dom.calendarPrevBtn.addEventListener('click', () => {
+      if (state.calendarMonth === 0) {
+        state.calendarMonth = 11;
+        state.calendarYear -= 1;
+      } else {
+        state.calendarMonth -= 1;
+      }
+      renderAudienciasCalendar();
+    });
+
+    dom.calendarNextBtn.addEventListener('click', () => {
+      if (state.calendarMonth === 11) {
+        state.calendarMonth = 0;
+        state.calendarYear += 1;
+      } else {
+        state.calendarMonth += 1;
+      }
+      renderAudienciasCalendar();
+    });
+
+    dom.calendarTodayBtn.addEventListener('click', () => {
+      const now = new Date();
+      state.calendarYear = now.getFullYear();
+      state.calendarMonth = now.getMonth();
+      state.selectedCalendarDate = null;
+      renderAudienciasSection();
+    });
+
+    dom.clearCalendarDateBtn.addEventListener('click', () => {
+      state.selectedCalendarDate = null;
+      renderAudienciasSection();
+    });
+
+    dom.showAllAudienciasBtn.addEventListener('click', () => {
+      state.selectedCalendarDate = null;
+      renderAudienciasSection();
+    });
+
+    dom.calendarGrid.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-action="select-cal-date"]');
+      if (!btn) return;
+      const dateStr = btn.dataset.date;
+      if (state.selectedCalendarDate === dateStr) {
+        state.selectedCalendarDate = null;
+      } else {
+        state.selectedCalendarDate = dateStr;
+        const parts = parseDateStr(dateStr);
+        if (parts) {
+          state.calendarYear = parts.y;
+          state.calendarMonth = parts.m - 1;
+        }
+      }
+      renderAudienciasSection();
+    });
+
+    // Filtros y acciones en Panel de Audiencias
+    document.querySelectorAll('[data-aud-filter]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.audienciasFilter = btn.dataset.audFilter;
+        renderAudienciasList();
+      });
+    });
+
+    dom.newAudienciaPanelBtn.addEventListener('click', openNewAudienciaModal);
+
+    dom.audienciasList.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-action]');
+      if (!btn) return;
+      const { action, audId } = btn.dataset;
+      if (action === 'new-audiencia') openNewAudienciaModal();
+      if (action === 'done-audiencia') toggleAudienciaRealizada(audId, true);
+      if (action === 'reopen-audiencia') toggleAudienciaRealizada(audId, false);
+      if (action === 'edit-audiencia') openEditAudienciaModal(audId);
+      if (action === 'delete-audiencia') handleDeleteAudiencia(audId);
+    });
+
+    dom.audienciaForm.addEventListener('submit', handleAudienciaFormSubmit);
+
+    dom.audienciaForm.querySelectorAll('input[name="audModalidad"]').forEach((radio) => {
+      radio.addEventListener('change', updateAudienciaModalidadField);
+    });
     // Buscador instantáneo
     dom.searchInput.addEventListener('input', (e) => {
       state.searchQuery = e.target.value;

@@ -58,6 +58,17 @@
 
       <!-- ACCIONES PRINCIPALES -->
       <div class="header-actions">
+        <button type="button" id="toggleAudienciasBtn" class="btn btn-secondary btn-audiencias-nav" aria-pressed="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
+            <line x1="16" y1="2" x2="16" y2="6" />
+            <line x1="8" y1="2" x2="8" y2="6" />
+            <line x1="3" y1="10" x2="21" y2="10" />
+          </svg>
+          <span>Audiencias</span>
+          <span id="audienciasWeekBadge" class="badge-pill" title="Audiencias en los próximos 7 días">0</span>
+        </button>
+
         <button type="button" id="openHistoryBtn" class="btn btn-secondary">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
@@ -74,7 +85,7 @@
             <polyline points="7 10 12 15 17 10" />
             <line x1="12" y1="15" x2="12" y2="3" />
           </svg>
-          <span>Respaldo JSON (Exportar / Importar)</span>
+          <span>Respaldo JSON</span>
         </button>
       </div>
     </header>
@@ -105,47 +116,142 @@
 
     <!-- CONTENIDO PRINCIPAL -->
     <main class="main-content">
-      <!-- BLOQUE DESTACADO: URGENTE -->
-      <section class="radar-section" aria-labelledby="radarTitle">
-        <div class="radar-header">
-          <div class="radar-title-group">
-            <span class="radar-pulse" aria-hidden="true"></span>
-            <h2 id="radarTitle">URGENTE</h2>
-            <span id="radarCountBadge" class="radar-count">0 activas</span>
+      <!-- VISTA PRINCIPAL: TAREAS -->
+      <div id="tasksView" class="tasks-view">
+        <!-- BLOQUE DESTACADO: URGENTE -->
+        <section class="radar-section" aria-labelledby="radarTitle">
+          <div class="radar-header">
+            <div class="radar-title-group">
+              <span class="radar-pulse" aria-hidden="true"></span>
+              <h2 id="radarTitle">URGENTE</h2>
+              <span id="radarCountBadge" class="radar-count">0 activas</span>
+            </div>
+
+            <form id="urgentForm" class="radar-form">
+              <input
+                type="text"
+                id="urgentInput"
+                placeholder="Ej.: Gómez c/ Logística - vence apelación mañana 9 hs"
+                autocomplete="off"
+                maxlength="240"
+                aria-label="Nueva tarea urgente"
+              />
+              <button type="submit" class="btn btn-urgent">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <line x1="12" y1="5" x2="12" y2="19" />
+                  <line x1="5" y1="12" x2="19" y2="12" />
+                </svg>
+                <span>Agregar</span>
+              </button>
+            </form>
           </div>
 
-          <form id="urgentForm" class="radar-form">
-            <input
-              type="text"
-              id="urgentInput"
-              placeholder="Ej.: Gómez c/ Logística - vence apelación mañana 9 hs"
-              autocomplete="off"
-              maxlength="240"
-              aria-label="Nueva tarea urgente"
-            />
-            <button type="submit" class="btn btn-urgent">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <line x1="12" y1="5" x2="12" y2="19" />
-                <line x1="5" y1="12" x2="19" y2="12" />
+          <div id="urgentList" class="radar-list" aria-live="polite">
+            <!-- Renderizado dinámicamente -->
+          </div>
+        </section>
+
+        <!-- SECCIÓN DE MATERIAS CON PESTAÑAS HORIZONTALES -->
+        <section class="board-section" aria-label="Materias jurídicas">
+          <nav id="materiasTabs" class="materias-tabs" role="tablist" aria-label="Seleccionar materia">
+            <!-- Pestañas renderizadas dinámicamente -->
+          </nav>
+
+          <div id="materiaPanel" class="materia-panel" role="tabpanel" aria-live="polite">
+            <!-- Vista de la materia activa o resultados globales de búsqueda -->
+          </div>
+        </section>
+      </div>
+
+      <!-- VISTA DEDICADA: AUDIENCIAS -->
+      <section id="audienciasView" class="audiencias-view hidden" aria-label="Agenda de Audiencias">
+        <div class="audiencias-topbar">
+          <div class="audiencias-topbar-left">
+            <button type="button" id="backToTasksBtn" class="btn btn-secondary">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="19" y1="12" x2="5" y2="12" />
+                <polyline points="12 19 5 12 12 5" />
               </svg>
-              <span>Agregar</span>
+              <span>Volver a Tareas</span>
             </button>
-          </form>
+            <div class="audiencias-title-block">
+              <h2>Audiencias</h2>
+              <span id="audienciasTopSummary" class="audiencias-summary-pill">0 en los próximos 7 días</span>
+            </div>
+          </div>
         </div>
 
-        <div id="urgentList" class="radar-list" aria-live="polite">
-          <!-- Renderizado dinámicamente -->
-        </div>
-      </section>
+        <div class="audiencias-layout">
+          <!-- PANEL IZQUIERDO: CALENDARIO MENSUAL -->
+          <aside class="audiencias-calendar-panel" aria-label="Calendario de audiencias">
+            <div class="calendar-header">
+              <h3 id="calendarMonthLabel" class="calendar-month-label">Mes Año</h3>
+              <div class="calendar-nav">
+                <button type="button" id="calendarTodayBtn" class="btn btn-xs btn-secondary">Hoy</button>
+                <button type="button" id="calendarPrevBtn" class="icon-btn" aria-label="Mes anterior" title="Mes anterior">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="15 18 9 12 15 6" />
+                  </svg>
+                </button>
+                <button type="button" id="calendarNextBtn" class="icon-btn" aria-label="Mes siguiente" title="Mes siguiente">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="9 18 15 12 9 6" />
+                  </svg>
+                </button>
+              </div>
+            </div>
 
-      <!-- SECCIÓN DE MATERIAS CON PESTAÑAS HORIZONTALES -->
-      <section class="board-section" aria-label="Materias jurídicas">
-        <nav id="materiasTabs" class="materias-tabs" role="tablist" aria-label="Seleccionar materia">
-          <!-- Pestañas renderizadas dinámicamente -->
-        </nav>
+            <div class="calendar-weekdays" aria-hidden="true">
+              <span>Lun</span>
+              <span>Mar</span>
+              <span>Mié</span>
+              <span>Jue</span>
+              <span>Vie</span>
+              <span>Sáb</span>
+              <span>Dom</span>
+            </div>
 
-        <div id="materiaPanel" class="materia-panel" role="tabpanel" aria-live="polite">
-          <!-- Vista de la materia activa o resultados globales de búsqueda -->
+            <div id="calendarGrid" class="calendar-grid">
+              <!-- Días generados dinámicamente -->
+            </div>
+
+            <div class="calendar-footer">
+              <div class="calendar-legend">
+                <span class="legend-item"><span class="legend-dot dot-upcoming"></span>Con audiencia</span>
+                <span class="legend-item"><span class="legend-dot dot-today"></span>Hoy</span>
+              </div>
+              <button type="button" id="clearCalendarDateBtn" class="btn btn-xs btn-ghost hidden">Quitar filtro de fecha</button>
+            </div>
+          </aside>
+
+          <!-- PANEL DERECHO: LISTA CRONOLÓGICA DE AUDIENCIAS -->
+          <div class="audiencias-list-panel">
+            <header class="audiencias-list-header">
+              <div class="audiencias-list-title-group">
+                <h3 id="audienciasListTitle">Próximas Audiencias</h3>
+                <span id="audienciasListCount" class="badge-pill">0</span>
+              </div>
+
+              <div class="audiencias-list-controls">
+                <div class="segmented-control" role="tablist" aria-label="Filtrar estado de audiencias">
+                  <button type="button" class="segmented-btn is-active" data-aud-filter="proximas" role="tab" aria-selected="true">Próximas</button>
+                  <button type="button" class="segmented-btn" data-aud-filter="realizadas" role="tab" aria-selected="false">Realizadas</button>
+                </div>
+                <button type="button" id="newAudienciaPanelBtn" class="btn btn-primary btn-sm">
+                  <span>+ Nueva Audiencia</span>
+                </button>
+              </div>
+            </header>
+
+            <div id="audienciasDateBanner" class="audiencias-date-banner hidden">
+              <span id="audienciasDateBannerText"></span>
+              <button type="button" id="showAllAudienciasBtn" class="btn btn-xs btn-secondary">Ver todas las próximas</button>
+            </div>
+
+            <div id="audienciasList" class="audiencias-list" aria-live="polite">
+              <!-- Tarjetas de audiencias renderizadas dinámicamente -->
+            </div>
+          </div>
         </div>
       </section>
     </main>
@@ -301,7 +407,7 @@
             </svg>
           </div>
           <h4>Exportar JSON</h4>
-          <p>Descargá una copia completa con fecha y hora que incluye tareas urgentes, todas las materias y el historial completado.</p>
+          <p>Descargá una copia completa con fecha y hora que incluye tareas urgentes, todas las materias, el historial completado y las audiencias.</p>
           <div id="backupStatsText" class="backup-stats">0 registros totales</div>
           <button type="button" id="exportJsonBtn" class="btn btn-primary btn-full">
             Exportar JSON ahora
@@ -329,6 +435,102 @@
       <div class="modal-footer">
         <button type="button" class="btn btn-ghost" data-close-modal="backupModal">Cerrar</button>
       </div>
+    </div>
+  </div>
+
+  <!-- MODAL: NUEVA / EDITAR AUDIENCIA -->
+  <div id="audienciaModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="audienciaModalTitle">
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <div>
+          <span class="modal-eyebrow">Agenda de Audiencias</span>
+          <h3 id="audienciaModalTitle">Nueva Audiencia</h3>
+        </div>
+        <button type="button" class="icon-btn modal-close" data-close-modal="audienciaModal" aria-label="Cerrar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18 6 6 18" />
+            <path d="m6 6 12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <form id="audienciaForm" class="modal-body">
+        <input type="hidden" id="audIdInput" />
+
+        <div class="form-row-2">
+          <div class="form-group">
+            <label for="audFechaInput">Fecha</label>
+            <input type="date" id="audFechaInput" required />
+          </div>
+          <div class="form-group">
+            <label for="audHoraInput">Hora</label>
+            <input type="time" id="audHoraInput" required />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="audCaratulaInput">Carátula / Cliente</label>
+          <input
+            type="text"
+            id="audCaratulaInput"
+            placeholder="Ej.: Gómez, Carlos c/ Logística Sur S.A."
+            maxlength="160"
+            required
+          />
+        </div>
+
+        <div class="form-group">
+          <label for="audTipoInput">Tipo / Organismo</label>
+          <input
+            type="text"
+            id="audTipoInput"
+            placeholder="Ej.: Testimonial - Juzgado Civil 2"
+            maxlength="160"
+            required
+          />
+        </div>
+
+        <div class="form-group">
+          <label>Modalidad</label>
+          <div class="state-selector" role="radiogroup" aria-label="Modalidad de la audiencia">
+            <label class="state-option">
+              <input type="radio" name="audModalidad" value="presencial" checked />
+              <span class="state-option-card mod-presencial">
+                <span class="state-dot"></span>
+                <span class="state-option-text">
+                  <strong>Presencial</strong>
+                  <small>Juzgado u organismo</small>
+                </span>
+              </span>
+            </label>
+            <label class="state-option">
+              <input type="radio" name="audModalidad" value="virtual" />
+              <span class="state-option-card mod-virtual">
+                <span class="state-dot"></span>
+                <span class="state-option-text">
+                  <strong>Virtual / Zoom</strong>
+                  <small>Videollamada o sala</small>
+                </span>
+              </span>
+            </label>
+          </div>
+        </div>
+
+        <div class="form-group hidden" id="audEnlaceGroup">
+          <label for="audEnlaceInput">Link o sala virtual (opcional)</label>
+          <input
+            type="text"
+            id="audEnlaceInput"
+            placeholder="Ej.: https://zoom.us/j/... o ID de sala / clave"
+            maxlength="300"
+          />
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" data-close-modal="audienciaModal">Cancelar</button>
+          <button type="submit" id="audSubmitBtn" class="btn btn-primary">Guardar audiencia</button>
+        </div>
+      </form>
     </div>
   </div>
 
