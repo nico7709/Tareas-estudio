@@ -10,85 +10,146 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <div class="app-shell">
-    <!-- ENCABEZADO PRINCIPAL -->
-    <header class="app-header">
-      <div class="header-brand">
-        <div class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 3v18" />
-            <path d="M5 7h14" />
-            <path d="M3 14l2-7 2 7a2.5 2.5 0 0 1-4 0Z" />
-            <path d="M17 14l2-7 2 7a2.5 2.5 0 0 1-4 0Z" />
-            <path d="M8 21h8" />
-          </svg>
-        </div>
-        <div class="brand-text">
-          <h1>Gestor de Tareas - Estudio Jurídico</h1>
-          <button type="button" id="cloudStatusBtn" class="cloud-status status-local" title="Ver estado y configuración de Firestore">
-            <span class="status-dot" aria-hidden="true"></span>
-            <span id="cloudStatusLabel">Inicializando...</span>
-          </button>
-        </div>
-      </div>
+  <div class="app-layout" id="appLayout">
+    <div id="sidebarBackdrop" class="sidebar-backdrop hidden" aria-hidden="true"></div>
 
-      <!-- BUSCADOR INSTANTÁNEO -->
-      <div class="header-search">
-        <div class="search-box">
-          <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="11" cy="11" r="8" />
-            <path d="m21 21-4.3-4.3" />
-          </svg>
-          <input
-            type="text"
-            id="searchInput"
-            placeholder="Buscar por apellido, cliente, expediente o acción..."
-            autocomplete="off"
-            aria-label="Buscar tareas"
-          />
-          <span id="searchCount" class="search-count hidden"></span>
-          <button type="button" id="clearSearchBtn" class="search-clear hidden" aria-label="Limpiar búsqueda" title="Limpiar búsqueda">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M18 6 6 18" />
-              <path d="m6 6 12 12" />
+    <!-- MENÚ LATERAL IZQUIERDO -->
+    <aside id="appSidebar" class="app-sidebar" aria-label="Menú principal">
+      <div class="sidebar-header">
+        <div class="sidebar-brand">
+          <div class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 3v18" />
+              <path d="M5 7h14" />
+              <path d="M3 14l2-7 2 7a2.5 2.5 0 0 1-4 0Z" />
+              <path d="M17 14l2-7 2 7a2.5 2.5 0 0 1-4 0Z" />
+              <path d="M8 21h8" />
             </svg>
-          </button>
+          </div>
+          <div class="sidebar-brand-copy">
+            <span class="sidebar-brand-title">Estudio Jurídico</span>
+            <span class="sidebar-brand-sub">Gestión integral</span>
+          </div>
         </div>
+
+        <button type="button" id="sidebarCollapseBtn" class="icon-btn sidebar-collapse-btn" title="Plegar / expandir menú" aria-label="Plegar o expandir menú">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="18" height="18" rx="2" />
+            <line x1="9" y1="3" x2="9" y2="21" />
+          </svg>
+        </button>
       </div>
 
-      <!-- ACCIONES PRINCIPALES -->
-      <div class="header-actions">
-        <button type="button" id="toggleAudienciasBtn" class="btn btn-secondary btn-audiencias-nav" aria-pressed="false">
+      <nav class="sidebar-nav" aria-label="Secciones">
+        <span class="sidebar-section-label">Navegación</span>
+
+        <button type="button" class="sidebar-nav-item is-active" data-nav-view="tareas" aria-current="page" title="Tareas">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M9 11l3 3L22 4" />
+            <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
+          </svg>
+          <span class="nav-label">Tareas</span>
+        </button>
+
+        <button type="button" class="sidebar-nav-item" data-nav-view="audiencias" title="Audiencias y Vencimientos">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
             <line x1="16" y1="2" x2="16" y2="6" />
             <line x1="8" y1="2" x2="8" y2="6" />
             <line x1="3" y1="10" x2="21" y2="10" />
           </svg>
-          <span>Audiencias</span>
-          <span id="audienciasWeekBadge" class="badge-pill" title="Audiencias en los próximos 7 días">0</span>
+          <span class="nav-label">Audiencias</span>
+          <span id="audienciasWeekBadge" class="badge-pill nav-badge" title="Audiencias y vencimientos en los próximos 7 días">0</span>
         </button>
 
-        <button type="button" id="openHistoryBtn" class="btn btn-secondary">
+        <button type="button" class="sidebar-nav-item" data-nav-view="deudas" title="Deudas y Planes de Pago">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
-            <path d="M3 3v5h5" />
-            <path d="M12 7v5l3 2" />
+            <rect x="2" y="5" width="20" height="14" rx="2" />
+            <line x1="2" y1="10" x2="22" y2="10" />
           </svg>
-          <span>Historial Completadas</span>
-          <span id="historyCountBadge" class="badge-pill">0</span>
+          <span class="nav-label">Deudas</span>
+          <span id="deudasActiveBadge" class="badge-pill nav-badge" title="Planes de pago activos">0</span>
         </button>
+      </nav>
 
-        <button type="button" id="openBackupBtn" class="btn btn-secondary">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-            <polyline points="7 10 12 15 17 10" />
-            <line x1="12" y1="15" x2="12" y2="3" />
-          </svg>
-          <span>Respaldo JSON</span>
+      <div class="sidebar-footer">
+        <button type="button" id="cloudStatusBtn" class="cloud-status status-local" title="Ver estado y configuración de Firestore">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="cloudStatusLabel" class="cloud-status-text">Inicializando...</span>
         </button>
       </div>
-    </header>
+    </aside>
+
+    <div class="app-shell">
+      <!-- ENCABEZADO PRINCIPAL -->
+      <header class="app-header">
+        <div class="header-brand">
+          <button type="button" id="mobileMenuBtn" class="icon-btn mobile-menu-btn" aria-label="Abrir menú lateral" title="Menú">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="3" y1="6" x2="21" y2="6" />
+              <line x1="3" y1="12" x2="21" y2="12" />
+              <line x1="3" y1="18" x2="21" y2="18" />
+            </svg>
+          </button>
+          <div class="brand-text">
+            <h1 id="headerViewTitle">Gestor de Tareas</h1>
+          </div>
+        </div>
+
+        <!-- BUSCADOR INSTANTÁNEO -->
+        <div class="header-search">
+          <div class="search-box">
+            <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="8" />
+              <path d="m21 21-4.3-4.3" />
+            </svg>
+            <input
+              type="text"
+              id="searchInput"
+              placeholder="Buscar cliente, expediente o acción..."
+              autocomplete="off"
+              aria-label="Buscar tareas"
+            />
+            <span id="searchCount" class="search-count hidden"></span>
+            <button type="button" id="clearSearchBtn" class="search-clear hidden" aria-label="Limpiar búsqueda" title="Limpiar búsqueda">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M18 6 6 18" />
+                <path d="m6 6 12 12" />
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- ACCIONES PRINCIPALES -->
+        <div class="header-actions">
+          <button type="button" id="enableNotifBtn" class="btn btn-secondary btn-notif" title="Activar notificaciones del navegador para audiencias y vencimientos de hoy o mañana">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+              <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+            </svg>
+            <span id="enableNotifLabel">Activar avisos</span>
+          </button>
+
+          <button type="button" id="openHistoryBtn" class="btn btn-secondary">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+              <path d="M3 3v5h5" />
+              <path d="M12 7v5l3 2" />
+            </svg>
+            <span>Historial Completadas</span>
+            <span id="historyCountBadge" class="badge-pill">0</span>
+          </button>
+
+          <button type="button" id="openBackupBtn" class="btn btn-secondary" title="Respaldo JSON (Exportar / Importar)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+            <span>Respaldo JSON</span>
+          </button>
+        </div>
+      </header>
 
     <!-- BANNER DE AVISOS / ERRORES DE RED O FIRESTORE -->
     <div id="alertBanner" class="alert-banner hidden" role="alert">
@@ -118,6 +179,31 @@
     <main class="main-content">
       <!-- VISTA PRINCIPAL: TAREAS -->
       <div id="tasksView" class="tasks-view">
+        <!-- BANNER DISCRETO: AUDIENCIAS / VENCIMIENTOS HOY O MAÑANA -->
+        <div id="todayAgendaBanner" class="agenda-alert-banner hidden" role="status">
+          <div class="agenda-alert-content">
+            <span class="agenda-alert-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
+                <line x1="16" y1="2" x2="16" y2="6" />
+                <line x1="8" y1="2" x2="8" y2="6" />
+                <line x1="3" y1="10" x2="21" y2="10" />
+              </svg>
+            </span>
+            <div class="agenda-alert-text">
+              <strong id="todayAgendaTitle">Agenda próxima</strong>
+              <span id="todayAgendaMessage"></span>
+            </div>
+          </div>
+          <button type="button" id="goToAudienciasBannerBtn" class="btn btn-xs btn-agenda-go">
+            <span>Ver en Audiencias</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="5" y1="12" x2="19" y2="12" />
+              <polyline points="12 5 19 12 12 19" />
+            </svg>
+          </button>
+        </div>
+
         <!-- BLOQUE DESTACADO: URGENTE -->
         <section class="radar-section" aria-labelledby="radarTitle">
           <div class="radar-header">
@@ -163,27 +249,29 @@
         </section>
       </div>
 
-      <!-- VISTA DEDICADA: AUDIENCIAS -->
-      <section id="audienciasView" class="audiencias-view hidden" aria-label="Agenda de Audiencias">
+      <!-- VISTA DEDICADA: AUDIENCIAS Y VENCIMIENTOS -->
+      <section id="audienciasView" class="audiencias-view hidden" aria-label="Agenda de Audiencias y Vencimientos">
         <div class="audiencias-topbar">
           <div class="audiencias-topbar-left">
-            <button type="button" id="backToTasksBtn" class="btn btn-secondary">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <line x1="19" y1="12" x2="5" y2="12" />
-                <polyline points="12 19 5 12 12 5" />
-              </svg>
-              <span>Volver a Tareas</span>
-            </button>
             <div class="audiencias-title-block">
-              <h2>Audiencias</h2>
+              <h2>Audiencias y Vencimientos</h2>
               <span id="audienciasTopSummary" class="audiencias-summary-pill">0 en los próximos 7 días</span>
             </div>
+          </div>
+
+          <div class="audiencias-topbar-actions">
+            <button type="button" id="newAudienciaPanelBtn" class="btn btn-primary btn-sm">
+              <span>+ Nueva Audiencia</span>
+            </button>
+            <button type="button" id="newVencimientoBtn" class="btn btn-vencimiento btn-sm">
+              <span>+ Nuevo Vencimiento</span>
+            </button>
           </div>
         </div>
 
         <div class="audiencias-layout">
           <!-- PANEL IZQUIERDO: CALENDARIO MENSUAL -->
-          <aside class="audiencias-calendar-panel" aria-label="Calendario de audiencias">
+          <aside class="audiencias-calendar-panel" aria-label="Calendario de audiencias y vencimientos">
             <div class="calendar-header">
               <h3 id="calendarMonthLabel" class="calendar-month-label">Mes Año</h3>
               <div class="calendar-nav">
@@ -217,44 +305,89 @@
 
             <div class="calendar-footer">
               <div class="calendar-legend">
-                <span class="legend-item"><span class="legend-dot dot-upcoming"></span>Con audiencia</span>
+                <span class="legend-item"><span class="legend-dot dot-upcoming"></span>Audiencia</span>
+                <span class="legend-item"><span class="legend-dot dot-vencimiento"></span>Vencimiento</span>
                 <span class="legend-item"><span class="legend-dot dot-today"></span>Hoy</span>
               </div>
-              <button type="button" id="clearCalendarDateBtn" class="btn btn-xs btn-ghost hidden">Quitar filtro de fecha</button>
+              <button type="button" id="clearCalendarDateBtn" class="btn btn-xs btn-ghost hidden">Quitar filtro</button>
             </div>
           </aside>
 
-          <!-- PANEL DERECHO: LISTA CRONOLÓGICA DE AUDIENCIAS -->
+          <!-- PANEL DERECHO: LISTA CRONOLÓGICA DE AUDIENCIAS Y VENCIMIENTOS -->
           <div class="audiencias-list-panel">
             <header class="audiencias-list-header">
               <div class="audiencias-list-title-group">
-                <h3 id="audienciasListTitle">Próximas Audiencias</h3>
+                <h3 id="audienciasListTitle">Próximas Audiencias y Vencimientos</h3>
                 <span id="audienciasListCount" class="badge-pill">0</span>
               </div>
 
               <div class="audiencias-list-controls">
-                <div class="segmented-control" role="tablist" aria-label="Filtrar estado de audiencias">
-                  <button type="button" class="segmented-btn is-active" data-aud-filter="proximas" role="tab" aria-selected="true">Próximas</button>
-                  <button type="button" class="segmented-btn" data-aud-filter="realizadas" role="tab" aria-selected="false">Realizadas</button>
+                <div class="segmented-control" role="tablist" aria-label="Filtrar por tipo">
+                  <button type="button" class="segmented-btn is-active" data-aud-type="todos" role="tab" aria-selected="true">Todos</button>
+                  <button type="button" class="segmented-btn" data-aud-type="audiencia" role="tab" aria-selected="false">Audiencias</button>
+                  <button type="button" class="segmented-btn" data-aud-type="vencimiento" role="tab" aria-selected="false">Vencimientos</button>
                 </div>
-                <button type="button" id="newAudienciaPanelBtn" class="btn btn-primary btn-sm">
-                  <span>+ Nueva Audiencia</span>
-                </button>
+
+                <div class="segmented-control" role="tablist" aria-label="Filtrar por estado">
+                  <button type="button" class="segmented-btn is-active" data-aud-filter="proximas" role="tab" aria-selected="true">Próximos</button>
+                  <button type="button" class="segmented-btn" data-aud-filter="realizadas" role="tab" aria-selected="false">Realizados</button>
+                </div>
               </div>
             </header>
 
             <div id="audienciasDateBanner" class="audiencias-date-banner hidden">
               <span id="audienciasDateBannerText"></span>
-              <button type="button" id="showAllAudienciasBtn" class="btn btn-xs btn-secondary">Ver todas las próximas</button>
+              <button type="button" id="showAllAudienciasBtn" class="btn btn-xs btn-secondary">Ver todos los próximos</button>
             </div>
 
             <div id="audienciasList" class="audiencias-list" aria-live="polite">
-              <!-- Tarjetas de audiencias renderizadas dinámicamente -->
+              <!-- Tarjetas de audiencias y vencimientos renderizadas dinámicamente -->
             </div>
           </div>
         </div>
       </section>
+
+      <!-- VISTA DEDICADA: DEUDAS Y PLANES DE PAGO -->
+      <section id="deudasView" class="deudas-view hidden" aria-label="Deudas y Planes de Pago">
+        <div class="deudas-topbar">
+          <div class="audiencias-title-block">
+            <h2>Planes de Pago y Cobros</h2>
+            <span id="deudasTopSummary" class="audiencias-summary-pill">0 activos</span>
+          </div>
+
+          <div class="deudas-topbar-controls">
+            <div class="segmented-control" role="tablist" aria-label="Filtrar planes de pago">
+              <button type="button" class="segmented-btn is-active" data-deuda-filter="activos" role="tab" aria-selected="true">Activos</button>
+              <button type="button" class="segmented-btn" data-deuda-filter="completados" role="tab" aria-selected="false">Completados</button>
+              <button type="button" class="segmented-btn" data-deuda-filter="todos" role="tab" aria-selected="false">Todos</button>
+            </div>
+            <button type="button" id="newDeudaBtn" class="btn btn-primary btn-sm">
+              <span>+ Nuevo Plan de Pagos</span>
+            </button>
+          </div>
+        </div>
+
+        <div id="deudasGlobalStats" class="deudas-kpi-strip">
+          <div class="kpi-tile">
+            <span class="kpi-label">Total pactado</span>
+            <strong id="deudasKpiTotal" class="kpi-value">$ 0</strong>
+          </div>
+          <div class="kpi-tile kpi-cobrado">
+            <span class="kpi-label">Total cobrado</span>
+            <strong id="deudasKpiCobrado" class="kpi-value">$ 0</strong>
+          </div>
+          <div class="kpi-tile kpi-pendiente">
+            <span class="kpi-label">Saldo pendiente</span>
+            <strong id="deudasKpiSaldo" class="kpi-value">$ 0</strong>
+          </div>
+        </div>
+
+        <div id="deudasList" class="deudas-list" aria-live="polite">
+          <!-- Planes de pago renderizados dinámicamente -->
+        </div>
+      </section>
     </main>
+    </div>
   </div>
 
   <!-- MODAL: NUEVA / EDITAR TAREA -->
@@ -326,6 +459,33 @@
           </div>
         </div>
 
+        <div class="form-group" id="taskPrioridadGroup">
+          <label>Prioridad</label>
+          <div class="priority-selector" role="radiogroup" aria-label="Prioridad de la tarea">
+            <label class="state-option">
+              <input type="radio" name="taskPrioridad" value="alta" />
+              <span class="priority-option-card prio-alta">
+                <span class="prio-dot"></span>
+                <span>Alta</span>
+              </span>
+            </label>
+            <label class="state-option">
+              <input type="radio" name="taskPrioridad" value="media" checked />
+              <span class="priority-option-card prio-media">
+                <span class="prio-dot"></span>
+                <span>Media</span>
+              </span>
+            </label>
+            <label class="state-option">
+              <input type="radio" name="taskPrioridad" value="baja" />
+              <span class="priority-option-card prio-baja">
+                <span class="prio-dot"></span>
+                <span>Baja</span>
+              </span>
+            </label>
+          </div>
+        </div>
+
         <div class="modal-footer">
           <button type="button" class="btn btn-ghost" data-close-modal="taskModal">Cancelar</button>
           <button type="submit" id="taskSubmitBtn" class="btn btn-primary">Guardar tarea</button>
@@ -367,6 +527,7 @@
           <option value="penal">Penal</option>
           <option value="art">ART</option>
           <option value="administrativo">Administrativo</option>
+          <option value="extrajudicial">Extrajudicial</option>
         </select>
       </div>
 
@@ -407,7 +568,7 @@
             </svg>
           </div>
           <h4>Exportar JSON</h4>
-          <p>Descargá una copia completa con fecha y hora que incluye tareas urgentes, todas las materias, el historial completado y las audiencias.</p>
+          <p>Descargá una copia completa con fecha y hora que incluye tareas, historial completado, audiencias, vencimientos y planes de deuda.</p>
           <div id="backupStatsText" class="backup-stats">0 registros totales</div>
           <button type="button" id="exportJsonBtn" class="btn btn-primary btn-full">
             Exportar JSON ahora
@@ -531,6 +692,304 @@
           <button type="submit" id="audSubmitBtn" class="btn btn-primary">Guardar audiencia</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- MODAL: NUEVO / EDITAR VENCIMIENTO -->
+  <div id="vencimientoModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="vencimientoModalTitle">
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <div>
+          <span class="modal-eyebrow modal-eyebrow-amber">Control de plazos y oficios</span>
+          <h3 id="vencimientoModalTitle">Nuevo Vencimiento</h3>
+        </div>
+        <button type="button" class="icon-btn modal-close" data-close-modal="vencimientoModal" aria-label="Cerrar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18 6 6 18" />
+            <path d="m6 6 12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <form id="vencimientoForm" class="modal-body">
+        <input type="hidden" id="vencIdInput" />
+
+        <div class="form-group">
+          <label for="vencCaratulaInput">Carátula / Cliente</label>
+          <input
+            type="text"
+            id="vencCaratulaInput"
+            placeholder="Ej.: Pérez, María c/ Obra Social"
+            maxlength="160"
+            required
+          />
+        </div>
+
+        <div class="form-group">
+          <label for="vencDetalleInput">Detalle / Qué controlar</label>
+          <input
+            type="text"
+            id="vencDetalleInput"
+            placeholder="Ej.: Contesta oficio ARCA / Respuesta oficio ANSES"
+            maxlength="200"
+            required
+          />
+        </div>
+
+        <div class="form-row-2">
+          <div class="form-group">
+            <label for="vencInicioInput">Fecha de inicio</label>
+            <input type="date" id="vencInicioInput" required />
+          </div>
+          <div class="form-group">
+            <label for="vencDiasInput">Días hábiles</label>
+            <input type="number" id="vencDiasInput" min="1" max="365" value="5" required />
+          </div>
+        </div>
+
+        <div class="quick-days-row" aria-label="Plazos rápidos en días hábiles">
+          <span class="quick-days-label">Plazo rápido:</span>
+          <button type="button" class="day-chip" data-quick-days="5">5 días</button>
+          <button type="button" class="day-chip" data-quick-days="10">10 días</button>
+          <button type="button" class="day-chip" data-quick-days="15">15 días</button>
+          <button type="button" class="day-chip" data-quick-days="20">20 días</button>
+        </div>
+
+        <div class="form-group venc-result-box">
+          <label for="vencFechaFinalInput">Fecha de vencimiento (editable por feriados)</label>
+          <input type="date" id="vencFechaFinalInput" required />
+          <small id="vencCalcHint" class="venc-calc-hint">Calculada sumando días hábiles (sin sábados ni domingos).</small>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" data-close-modal="vencimientoModal">Cancelar</button>
+          <button type="submit" id="vencSubmitBtn" class="btn btn-vencimiento">Guardar vencimiento</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: CREAR / EDITAR PLAN DE PAGOS (DEUDAS) -->
+  <div id="deudaModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="deudaModalTitle">
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <div>
+          <span class="modal-eyebrow">Gestión de Cobros y Honorarios</span>
+          <h3 id="deudaModalTitle">Nuevo Plan de Pagos</h3>
+        </div>
+        <button type="button" class="icon-btn modal-close" data-close-modal="deudaModal" aria-label="Cerrar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18 6 6 18" />
+            <path d="m6 6 12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <form id="deudaForm" class="modal-body">
+        <input type="hidden" id="deudaIdInput" />
+
+        <div class="form-group">
+          <label for="deudaClienteInput">Cliente / Carátula</label>
+          <input
+            type="text"
+            id="deudaClienteInput"
+            placeholder="Ej.: Gómez, Carlos — Convenio de honorarios"
+            maxlength="160"
+            required
+          />
+        </div>
+
+        <div class="form-group">
+          <label for="deudaConceptoInput">Concepto breve</label>
+          <input
+            type="text"
+            id="deudaConceptoInput"
+            placeholder="Ej.: Honorarios / Convenio / Gastos causídicos"
+            maxlength="120"
+            required
+          />
+        </div>
+
+        <div id="deudaPlanSetupFields">
+          <div class="form-row-2">
+            <div class="form-group">
+              <label for="deudaMontoInput">Monto total ($)</label>
+              <input type="number" id="deudaMontoInput" min="1" step="0.01" placeholder="Ej.: 300000" required />
+            </div>
+            <div class="form-group">
+              <label for="deudaCuotasInput">Cantidad de cuotas</label>
+              <input type="number" id="deudaCuotasInput" min="1" max="120" value="3" required />
+            </div>
+          </div>
+
+          <div class="form-row-2" style="margin-top: 14px;">
+            <div class="form-group">
+              <label for="deudaInicioInput">Primer vencimiento</label>
+              <input type="date" id="deudaInicioInput" required />
+            </div>
+            <div class="form-group">
+              <label for="deudaPeriodicidadInput">Periodicidad</label>
+              <select id="deudaPeriodicidadInput" class="select-input">
+                <option value="mensual">Mensual</option>
+                <option value="quincenal">Quincenal (cada 15 días)</option>
+                <option value="semanal">Semanal (cada 7 días)</option>
+              </select>
+            </div>
+          </div>
+
+          <div id="deudaPreviewBox" class="deuda-preview-box">
+            Ingresá monto total y cantidad de cuotas para ver el cálculo.
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" data-close-modal="deudaModal">Cancelar</button>
+          <button type="submit" id="deudaSubmitBtn" class="btn btn-primary">Crear plan de pagos</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: REGISTRAR PAGO TOTAL O PARCIAL DE CUOTA -->
+  <div id="pagoModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="pagoModalTitle">
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <div>
+          <span id="pagoModalSubtitle" class="modal-eyebrow">Registro de cobro</span>
+          <h3 id="pagoModalTitle">Registrar pago</h3>
+        </div>
+        <button type="button" class="icon-btn modal-close" data-close-modal="pagoModal" aria-label="Cerrar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18 6 6 18" />
+            <path d="m6 6 12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <form id="pagoForm" class="modal-body">
+        <input type="hidden" id="pagoDeudaIdInput" />
+        <input type="hidden" id="pagoCuotaNumInput" />
+
+        <div id="pagoSummaryBox" class="pago-summary-box"></div>
+
+        <div class="form-row-2">
+          <div class="form-group">
+            <label for="pagoMontoInput">Importe abonado ($)</label>
+            <input type="number" id="pagoMontoInput" min="0.01" step="0.01" required />
+          </div>
+          <div class="form-group">
+            <label for="pagoFechaInput">Fecha de pago</label>
+            <input type="date" id="pagoFechaInput" required />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="pagoMedioInput">Medio de pago (opcional)</label>
+          <div class="quick-days-row" style="margin-top: 0; margin-bottom: 4px;">
+            <button type="button" class="day-chip" data-quick-medio="Efectivo">Efectivo</button>
+            <button type="button" class="day-chip" data-quick-medio="Transferencia">Transferencia</button>
+            <button type="button" class="day-chip" data-quick-medio="Tarjeta">Tarjeta</button>
+            <button type="button" class="day-chip" data-quick-medio="Cheque">Cheque</button>
+          </div>
+          <input type="text" id="pagoMedioInput" placeholder="Ej.: Efectivo, Transferencia bancaria..." maxlength="80" />
+        </div>
+
+        <div class="form-group">
+          <label for="pagoNotaInput">Nota / Comprobante (opcional)</label>
+          <input type="text" id="pagoNotaInput" placeholder="Ej.: Recibo firmado / CBU Banco Provincia" maxlength="160" />
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" data-close-modal="pagoModal">Cancelar</button>
+          <button type="submit" id="pagoSubmitBtn" class="btn btn-primary">Confirmar cobro</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: EDITAR MONTO / VENCIMIENTO DE CUOTA ESPECÍFICA -->
+  <div id="cuotaEditModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="cuotaEditModalTitle">
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <div>
+          <span id="cuotaEditSubtitle" class="modal-eyebrow">Ajuste de cuota</span>
+          <h3 id="cuotaEditModalTitle">Editar cuota</h3>
+        </div>
+        <button type="button" class="icon-btn modal-close" data-close-modal="cuotaEditModal" aria-label="Cerrar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18 6 6 18" />
+            <path d="m6 6 12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <form id="cuotaEditForm" class="modal-body">
+        <input type="hidden" id="cuotaEditDeudaIdInput" />
+        <input type="hidden" id="cuotaEditNumInput" />
+
+        <div class="form-row-2">
+          <div class="form-group">
+            <label for="cuotaEditMontoInput">Monto de la cuota ($)</label>
+            <input type="number" id="cuotaEditMontoInput" min="0.01" step="0.01" required />
+          </div>
+          <div class="form-group">
+            <label for="cuotaEditFechaInput">Fecha de vencimiento</label>
+            <input type="date" id="cuotaEditFechaInput" required />
+          </div>
+        </div>
+
+        <small class="venc-calc-hint">Al modificar el monto de una cuota, el total del plan y el saldo pendiente se recalculan automáticamente.</small>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" data-close-modal="cuotaEditModal">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Guardar ajuste</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: VISTA PREVIA IMPRIMIBLE (RECIBO / ESTADO DE CUENTA) -->
+  <div id="printModal" class="modal-overlay print-modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="printModalTitle">
+    <div class="modal-card modal-lg print-modal-card">
+      <div class="modal-header no-print">
+        <div>
+          <span class="modal-eyebrow">Documento listo para entregar o guardar en PDF</span>
+          <h3 id="printModalTitle">Vista previa de Recibo</h3>
+        </div>
+        <button type="button" class="icon-btn modal-close" data-close-modal="printModal" aria-label="Cerrar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18 6 6 18" />
+            <path d="m6 6 12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <div id="printReceiptToolbar" class="modal-toolbar no-print">
+        <div class="print-num-group">
+          <label for="printReciboNumInput">N° de Recibo:</label>
+          <input type="text" id="printReciboNumInput" class="print-num-input" maxlength="40" />
+        </div>
+        <div class="print-toolbar-actions">
+          <button type="button" id="printNowBtn" class="btn btn-primary btn-sm">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="6 9 6 2 18 2 18 9" />
+              <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" />
+              <rect x="6" y="14" width="12" height="8" />
+            </svg>
+            <span>Imprimir / Guardar PDF</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="print-preview-stage">
+        <article id="printableDocument" class="printable-sheet">
+          <!-- Renderizado dinámicamente -->
+        </article>
+      </div>
+
+      <div class="modal-footer no-print">
+        <button type="button" class="btn btn-secondary" data-close-modal="printModal">Cerrar</button>
+      </div>
     </div>
   </div>
 

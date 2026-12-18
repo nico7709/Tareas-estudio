@@ -11,17 +11,31 @@
     { id: 'familia', nombre: 'Familia' },
     { id: 'penal', nombre: 'Penal' },
     { id: 'art', nombre: 'ART' },
-    { id: 'administrativo', nombre: 'Administrativo' }
+    { id: 'administrativo', nombre: 'Administrativo' },
+    { id: 'extrajudicial', nombre: 'Extrajudicial' }
   ];
 
   const MATERIA_IDS = new Set(MATERIAS.map((m) => m.id));
   const MATERIA_MAP = Object.fromEntries(MATERIAS.map((m) => [m.id, m.nombre]));
 
+  const PRIORIDAD_RANK = { alta: 0, media: 1, baja: 2 };
+  const PRIORIDAD_LABEL = { alta: 'Alta', media: 'Media', baja: 'Baja' };
+
   const LOCAL_STORAGE_KEY = 'gestor_tareas_estudio_juridico_v1';
   const LOCAL_AUDIENCIAS_KEY = 'gestor_audiencias_estudio_juridico_v1';
+  const LOCAL_DEUDAS_KEY = 'gestor_deudas_estudio_juridico_v1';
   const ACTIVE_TAB_KEY = 'gestor_tareas_materia_activa';
+  const SIDEBAR_COLLAPSED_KEY = 'gestor_estudio_sidebar_collapsed';
+  const LAST_NOTIF_DATE_KEY = 'gestor_estudio_last_notif_date';
   const COLLECTION_NAME = window.FIRESTORE_COLLECTION || 'tareas_juridicas';
   const AUDIENCIAS_COLLECTION = window.FIRESTORE_AUDIENCIAS_COLLECTION || 'audiencias_juridicas';
+  const DEUDAS_COLLECTION = window.FIRESTORE_DEUDAS_COLLECTION || 'deudas_juridicas';
+  const PERIODICIDAD_LABEL = {
+    mensual: 'Mensual',
+    quincenal: 'Quincenal',
+    semanal: 'Semanal'
+  };
+  const STUDIO_PRINT_HEADER = 'Estudio Jurídico  — Saavedra N° 11, Junín (Bs. As.) — ';
   const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
   /* ==========================================================================
@@ -38,14 +52,30 @@
     }
   })();
 
+  const savedSidebarCollapsed = (() => {
+    try {
+      return localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1';
+    } catch (_) {
+      return false;
+    }
+  })();
+
   const todayInit = new Date();
 
   const state = {
     tasks: [],
     audiencias: [],
-    activeView: 'tareas', // 'tareas' | 'audiencias'
+    deudas: [],
+    audienciasLoaded: false,
+    audienciasError: false,
+    deudasError: false,
+    activeView: 'tareas', // 'tareas' | 'audiencias' | 'deudas'
     activeMateria: savedTab,
+    sidebarCollapsed: savedSidebarCollapsed,
     audienciasFilter: 'proximas', // 'proximas' | 'realizadas'
+    audienciasTypeFilter: 'todos', // 'todos' | 'audiencia' | 'vencimiento'
+    deudasFilter: 'activos', // 'activos' | 'completados' | 'todos'
+    printContext: null, // { type: 'recibo', deudaId, cuotaNum } | { type: 'resumen', deudaId }
     calendarYear: todayInit.getFullYear(),
     calendarMonth: todayInit.getMonth(),
     selectedCalendarDate: null, // 'YYYY-MM-DD' | null
@@ -58,6 +88,7 @@
     db: null,
     unsubscribe: null,
     unsubscribeAudiencias: null,
+    unsubscribeDeudas: null,
     isOnline: navigator.onLine
   };
 
@@ -66,13 +97,22 @@
      ========================================================================== */
 
   const dom = {
+    appLayout: document.getElementById('appLayout'),
+    sidebarBackdrop: document.getElementById('sidebarBackdrop'),
+    appSidebar: document.getElementById('appSidebar'),
+    sidebarCollapseBtn: document.getElementById('sidebarCollapseBtn'),
+    mobileMenuBtn: document.getElementById('mobileMenuBtn'),
+    headerViewTitle: document.getElementById('headerViewTitle'),
+
     cloudStatusBtn: document.getElementById('cloudStatusBtn'),
     cloudStatusLabel: document.getElementById('cloudStatusLabel'),
     searchInput: document.getElementById('searchInput'),
     searchCount: document.getElementById('searchCount'),
     clearSearchBtn: document.getElementById('clearSearchBtn'),
-    toggleAudienciasBtn: document.getElementById('toggleAudienciasBtn'),
+    enableNotifBtn: document.getElementById('enableNotifBtn'),
+    enableNotifLabel: document.getElementById('enableNotifLabel'),
     audienciasWeekBadge: document.getElementById('audienciasWeekBadge'),
+    deudasActiveBadge: document.getElementById('deudasActiveBadge'),
     openHistoryBtn: document.getElementById('openHistoryBtn'),
     historyCountBadge: document.getElementById('historyCountBadge'),
     openBackupBtn: document.getElementById('openBackupBtn'),
@@ -83,9 +123,20 @@
     alertConfigBtn: document.getElementById('alertConfigBtn'),
     alertDismissBtn: document.getElementById('alertDismissBtn'),
 
+    todayAgendaBanner: document.getElementById('todayAgendaBanner'),
+    todayAgendaTitle: document.getElementById('todayAgendaTitle'),
+    todayAgendaMessage: document.getElementById('todayAgendaMessage'),
+    goToAudienciasBannerBtn: document.getElementById('goToAudienciasBannerBtn'),
+
     tasksView: document.getElementById('tasksView'),
     audienciasView: document.getElementById('audienciasView'),
-    backToTasksBtn: document.getElementById('backToTasksBtn'),
+    deudasView: document.getElementById('deudasView'),
+    deudasTopSummary: document.getElementById('deudasTopSummary'),
+    newDeudaBtn: document.getElementById('newDeudaBtn'),
+    deudasKpiTotal: document.getElementById('deudasKpiTotal'),
+    deudasKpiCobrado: document.getElementById('deudasKpiCobrado'),
+    deudasKpiSaldo: document.getElementById('deudasKpiSaldo'),
+    deudasList: document.getElementById('deudasList'),
     audienciasTopSummary: document.getElementById('audienciasTopSummary'),
     calendarMonthLabel: document.getElementById('calendarMonthLabel'),
     calendarTodayBtn: document.getElementById('calendarTodayBtn'),
@@ -96,6 +147,7 @@
     audienciasListTitle: document.getElementById('audienciasListTitle'),
     audienciasListCount: document.getElementById('audienciasListCount'),
     newAudienciaPanelBtn: document.getElementById('newAudienciaPanelBtn'),
+    newVencimientoBtn: document.getElementById('newVencimientoBtn'),
     audienciasDateBanner: document.getElementById('audienciasDateBanner'),
     audienciasDateBannerText: document.getElementById('audienciasDateBannerText'),
     showAllAudienciasBtn: document.getElementById('showAllAudienciasBtn'),
@@ -121,6 +173,7 @@
     taskAccionGroup: document.getElementById('taskAccionGroup'),
     taskAccionInput: document.getElementById('taskAccionInput'),
     taskEstadoGroup: document.getElementById('taskEstadoGroup'),
+    taskPrioridadGroup: document.getElementById('taskPrioridadGroup'),
     taskSubmitBtn: document.getElementById('taskSubmitBtn'),
 
     audienciaModal: document.getElementById('audienciaModal'),
@@ -134,6 +187,60 @@
     audEnlaceGroup: document.getElementById('audEnlaceGroup'),
     audEnlaceInput: document.getElementById('audEnlaceInput'),
     audSubmitBtn: document.getElementById('audSubmitBtn'),
+
+    vencimientoModal: document.getElementById('vencimientoModal'),
+    vencimientoModalTitle: document.getElementById('vencimientoModalTitle'),
+    vencimientoForm: document.getElementById('vencimientoForm'),
+    vencIdInput: document.getElementById('vencIdInput'),
+    vencCaratulaInput: document.getElementById('vencCaratulaInput'),
+    vencDetalleInput: document.getElementById('vencDetalleInput'),
+    vencInicioInput: document.getElementById('vencInicioInput'),
+    vencDiasInput: document.getElementById('vencDiasInput'),
+    vencFechaFinalInput: document.getElementById('vencFechaFinalInput'),
+    vencCalcHint: document.getElementById('vencCalcHint'),
+    vencSubmitBtn: document.getElementById('vencSubmitBtn'),
+
+    deudaModal: document.getElementById('deudaModal'),
+    deudaModalTitle: document.getElementById('deudaModalTitle'),
+    deudaForm: document.getElementById('deudaForm'),
+    deudaIdInput: document.getElementById('deudaIdInput'),
+    deudaClienteInput: document.getElementById('deudaClienteInput'),
+    deudaConceptoInput: document.getElementById('deudaConceptoInput'),
+    deudaPlanSetupFields: document.getElementById('deudaPlanSetupFields'),
+    deudaMontoInput: document.getElementById('deudaMontoInput'),
+    deudaCuotasInput: document.getElementById('deudaCuotasInput'),
+    deudaInicioInput: document.getElementById('deudaInicioInput'),
+    deudaPeriodicidadInput: document.getElementById('deudaPeriodicidadInput'),
+    deudaPreviewBox: document.getElementById('deudaPreviewBox'),
+    deudaSubmitBtn: document.getElementById('deudaSubmitBtn'),
+
+    pagoModal: document.getElementById('pagoModal'),
+    pagoModalSubtitle: document.getElementById('pagoModalSubtitle'),
+    pagoModalTitle: document.getElementById('pagoModalTitle'),
+    pagoForm: document.getElementById('pagoForm'),
+    pagoDeudaIdInput: document.getElementById('pagoDeudaIdInput'),
+    pagoCuotaNumInput: document.getElementById('pagoCuotaNumInput'),
+    pagoSummaryBox: document.getElementById('pagoSummaryBox'),
+    pagoMontoInput: document.getElementById('pagoMontoInput'),
+    pagoFechaInput: document.getElementById('pagoFechaInput'),
+    pagoMedioInput: document.getElementById('pagoMedioInput'),
+    pagoNotaInput: document.getElementById('pagoNotaInput'),
+
+    cuotaEditModal: document.getElementById('cuotaEditModal'),
+    cuotaEditSubtitle: document.getElementById('cuotaEditSubtitle'),
+    cuotaEditModalTitle: document.getElementById('cuotaEditModalTitle'),
+    cuotaEditForm: document.getElementById('cuotaEditForm'),
+    cuotaEditDeudaIdInput: document.getElementById('cuotaEditDeudaIdInput'),
+    cuotaEditNumInput: document.getElementById('cuotaEditNumInput'),
+    cuotaEditMontoInput: document.getElementById('cuotaEditMontoInput'),
+    cuotaEditFechaInput: document.getElementById('cuotaEditFechaInput'),
+
+    printModal: document.getElementById('printModal'),
+    printModalTitle: document.getElementById('printModalTitle'),
+    printReceiptToolbar: document.getElementById('printReceiptToolbar'),
+    printReciboNumInput: document.getElementById('printReciboNumInput'),
+    printNowBtn: document.getElementById('printNowBtn'),
+    printableDocument: document.getElementById('printableDocument'),
 
     historyModal: document.getElementById('historyModal'),
     historySearchInput: document.getElementById('historySearchInput'),
@@ -212,6 +319,24 @@
     });
   }
 
+  function addBusinessDays(startDateStr, businessDays) {
+    const parts = parseDateStr(startDateStr);
+    if (!parts) return getLocalDateStr();
+    const total = Math.max(1, parseInt(businessDays, 10) || 1);
+    const cursor = new Date(parts.y, parts.m - 1, parts.d);
+    let added = 0;
+
+    while (added < total) {
+      cursor.setDate(cursor.getDate() + 1);
+      const dayOfWeek = cursor.getDay(); // 0 = Dom, 6 = Sáb
+      if (dayOfWeek !== 0 && dayOfWeek !== 6) {
+        added += 1;
+      }
+    }
+
+    return getLocalDateStr(cursor);
+  }
+
   function isValidHttpUrl(text) {
     return /^https?:\/\/\S+$/i.test(String(text ?? '').trim());
   }
@@ -219,29 +344,67 @@
   function sanitizeAudiencia(raw) {
     if (!raw || typeof raw !== 'object') return null;
 
+    const tipo = raw.tipo === 'vencimiento' ? 'vencimiento' : 'audiencia';
     const fecha = String(raw.fecha ?? '').trim();
     if (!parseDateStr(fecha)) return null;
 
-    const rawHora = String(raw.hora ?? '09:00').trim();
-    const hora = /^\d{2}:\d{2}$/.test(rawHora) ? rawHora : '09:00';
     const caratula = String(raw.caratula ?? '').trim();
-    const tipoOrganismo = String(raw.tipoOrganismo ?? raw.tipo ?? '').trim();
-
-    if (!caratula && !tipoOrganismo) return null;
-
-    const modalidad = raw.modalidad === 'virtual' ? 'virtual' : 'presencial';
-    const enlaceSala = modalidad === 'virtual' ? String(raw.enlaceSala ?? '').trim() : '';
     const realizada = Boolean(raw.realizada);
     const createdAt = normalizeTimestamp(raw.createdAt, Date.now());
     const updatedAt = normalizeTimestamp(raw.updatedAt, createdAt);
     const completedAt = realizada ? normalizeTimestamp(raw.completedAt, updatedAt) : null;
 
+    if (tipo === 'vencimiento') {
+      const detalle = String(raw.detalle ?? raw.tipoOrganismo ?? '').trim();
+      if (!caratula && !detalle) return null;
+
+      const fechaInicio = parseDateStr(raw.fechaInicio) ? String(raw.fechaInicio).trim() : fecha;
+      const diasHabiles = Math.max(1, parseInt(raw.diasHabiles, 10) || 5);
+      const autoDate = addBusinessDays(fechaInicio, diasHabiles);
+      const fechaAjustadaManual = typeof raw.fechaAjustadaManual === 'boolean'
+        ? raw.fechaAjustadaManual
+        : (fecha !== autoDate);
+
+      return {
+        id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : generateId('venc'),
+        tipo: 'vencimiento',
+        fecha,
+        hora: '',
+        caratula: caratula || detalle,
+        detalle: caratula ? detalle : '',
+        tipoOrganismo: caratula ? detalle : '',
+        fechaInicio,
+        diasHabiles,
+        fechaAjustadaManual,
+        modalidad: 'presencial',
+        enlaceSala: '',
+        realizada,
+        createdAt,
+        updatedAt,
+        completedAt
+      };
+    }
+
+    const rawHora = String(raw.hora ?? '09:00').trim();
+    const hora = /^\d{2}:\d{2}$/.test(rawHora) ? rawHora : '09:00';
+    const tipoOrganismo = String(raw.tipoOrganismo ?? raw.detalle ?? '').trim();
+
+    if (!caratula && !tipoOrganismo) return null;
+
+    const modalidad = raw.modalidad === 'virtual' ? 'virtual' : 'presencial';
+    const enlaceSala = modalidad === 'virtual' ? String(raw.enlaceSala ?? '').trim() : '';
+
     return {
       id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : generateId('aud'),
+      tipo: 'audiencia',
       fecha,
       hora,
       caratula: caratula || tipoOrganismo,
       tipoOrganismo: caratula ? tipoOrganismo : '',
+      detalle: '',
+      fechaInicio: null,
+      diasHabiles: null,
+      fechaAjustadaManual: false,
       modalidad,
       enlaceSala,
       realizada,
@@ -258,6 +421,199 @@
       const diff = diffCalendarDays(aud.fecha, todayStr);
       return diff >= 0 && diff <= 7;
     }).length;
+  }
+
+  function getTodayAndTomorrowAgenda() {
+    const todayStr = getLocalDateStr();
+    const todayItems = [];
+    const tomorrowItems = [];
+
+    state.audiencias.forEach((item) => {
+      if (item.realizada) return;
+      const diff = diffCalendarDays(item.fecha, todayStr);
+      if (diff === 0) todayItems.push(item);
+      else if (diff === 1) tomorrowItems.push(item);
+    });
+
+    const sortChrono = (a, b) => `${a.fecha} ${a.hora || '00:00'}`.localeCompare(`${b.fecha} ${b.hora || '00:00'}`);
+    todayItems.sort(sortChrono);
+    tomorrowItems.sort(sortChrono);
+
+    return { todayItems, tomorrowItems };
+  }
+
+  function formatEventMixSummary(items) {
+    const auds = items.filter((i) => i.tipo !== 'vencimiento').length;
+    const vencs = items.filter((i) => i.tipo === 'vencimiento').length;
+    const parts = [];
+    if (auds > 0) parts.push(`${auds} ${auds === 1 ? 'audiencia' : 'audiencias'}`);
+    if (vencs > 0) parts.push(`${vencs} ${vencs === 1 ? 'vencimiento' : 'vencimientos'}`);
+    return parts.join(' y ');
+  }
+
+  function roundMoney(val) {
+    const num = Number(val);
+    if (!Number.isFinite(num)) return 0;
+    return Math.round(num * 100) / 100;
+  }
+
+  function formatCurrency(val) {
+    return new Intl.NumberFormat('es-AR', {
+      style: 'currency',
+      currency: 'ARS',
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2
+    }).format(roundMoney(val));
+  }
+
+  function addCalendarDays(startDateStr, days) {
+    const parts = parseDateStr(startDateStr);
+    if (!parts) return getLocalDateStr();
+    const d = new Date(parts.y, parts.m - 1, parts.d + days);
+    return getLocalDateStr(d);
+  }
+
+  function addMonthsClamped(startDateStr, monthsToAdd) {
+    const parts = parseDateStr(startDateStr);
+    if (!parts) return getLocalDateStr();
+    const targetMonthIndex = (parts.m - 1) + monthsToAdd;
+    const targetYear = parts.y + Math.floor(targetMonthIndex / 12);
+    const normalizedMonth = ((targetMonthIndex % 12) + 12) % 12;
+    const maxDay = new Date(targetYear, normalizedMonth + 1, 0).getDate();
+    const clampedDay = Math.min(parts.d, maxDay);
+    return `${targetYear}-${pad2(normalizedMonth + 1)}-${pad2(clampedDay)}`;
+  }
+
+  function generateCuotas(montoTotal, cantidadCuotas, fechaInicio, periodicidad) {
+    const count = Math.max(1, Math.min(120, parseInt(cantidadCuotas, 10) || 1));
+    const totalCents = Math.max(1, Math.round(roundMoney(montoTotal) * 100));
+    const baseCents = Math.floor(totalCents / count);
+    const remainderCents = totalCents - baseCents * count;
+    const startStr = parseDateStr(fechaInicio) ? fechaInicio : getLocalDateStr();
+
+    const cuotas = [];
+    for (let i = 1; i <= count; i += 1) {
+      const cents = i === count ? baseCents + remainderCents : baseCents;
+      let fechaVenc = startStr;
+      if (i > 1) {
+        if (periodicidad === 'semanal') fechaVenc = addCalendarDays(startStr, (i - 1) * 7);
+        else if (periodicidad === 'quincenal') fechaVenc = addCalendarDays(startStr, (i - 1) * 15);
+        else fechaVenc = addMonthsClamped(startStr, i - 1);
+      }
+
+      cuotas.push({
+        numero: i,
+        fechaVencimiento: fechaVenc,
+        monto: cents / 100,
+        montoPagado: 0,
+        pagada: false,
+        fechaPago: null,
+        medioPago: '',
+        nota: '',
+        numeroRecibo: ''
+      });
+    }
+    return cuotas;
+  }
+
+  function sanitizeCuota(raw, fallbackNum) {
+    if (!raw || typeof raw !== 'object') return null;
+    const numero = Math.max(1, parseInt(raw.numero, 10) || fallbackNum);
+    const monto = Math.max(0.01, roundMoney(raw.monto));
+    const rawPagado = Math.max(0, roundMoney(raw.montoPagado));
+    const pagada = Boolean(raw.pagada) || rawPagado >= monto - 0.005;
+    const montoPagado = pagada && rawPagado === 0 ? monto : Math.min(rawPagado, monto);
+    const fechaVencimiento = parseDateStr(raw.fechaVencimiento) ? String(raw.fechaVencimiento).trim() : getLocalDateStr();
+    const fechaPago = (pagada || montoPagado > 0) && parseDateStr(raw.fechaPago)
+      ? String(raw.fechaPago).trim()
+      : null;
+
+    return {
+      numero,
+      fechaVencimiento,
+      monto,
+      montoPagado,
+      pagada: montoPagado >= monto - 0.005,
+      fechaPago,
+      medioPago: String(raw.medioPago ?? '').trim(),
+      nota: String(raw.nota ?? '').trim(),
+      numeroRecibo: String(raw.numeroRecibo ?? '').trim()
+    };
+  }
+
+  function sanitizeDeuda(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const cliente = String(raw.cliente ?? raw.caratula ?? '').trim();
+    const concepto = String(raw.concepto ?? '').trim();
+    if (!cliente && !concepto) return null;
+
+    const periodicidad = ['mensual', 'quincenal', 'semanal'].includes(raw.periodicidad)
+      ? raw.periodicidad
+      : 'mensual';
+    const fechaInicio = parseDateStr(raw.fechaInicio) ? String(raw.fechaInicio).trim() : getLocalDateStr();
+
+    let cuotas = Array.isArray(raw.cuotas)
+      ? raw.cuotas.map((c, idx) => sanitizeCuota(c, idx + 1)).filter(Boolean)
+      : [];
+
+    if (cuotas.length === 0) {
+      const fallbackTotal = Math.max(1, roundMoney(raw.montoTotal));
+      const fallbackCount = Math.max(1, parseInt(raw.cantidadCuotas, 10) || 1);
+      cuotas = generateCuotas(fallbackTotal, fallbackCount, fechaInicio, periodicidad);
+    }
+
+    cuotas.sort((a, b) => a.numero - b.numero);
+    const montoTotal = roundMoney(cuotas.reduce((sum, c) => sum + c.monto, 0));
+    const createdAt = normalizeTimestamp(raw.createdAt, Date.now());
+    const updatedAt = normalizeTimestamp(raw.updatedAt, createdAt);
+
+    return {
+      id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : generateId('deuda'),
+      cliente: cliente || concepto,
+      concepto: cliente ? (concepto || 'Honorarios') : 'Honorarios',
+      montoTotal,
+      cantidadCuotas: cuotas.length,
+      fechaInicio,
+      periodicidad,
+      cuotas,
+      createdAt,
+      updatedAt
+    };
+  }
+
+  function computeDeudaMetrics(plan) {
+    const cuotas = Array.isArray(plan.cuotas) ? plan.cuotas : [];
+    const total = roundMoney(cuotas.reduce((acc, c) => acc + roundMoney(c.monto), 0));
+    const cobrado = roundMoney(cuotas.reduce((acc, c) => acc + roundMoney(c.montoPagado), 0));
+    const saldo = Math.max(0, roundMoney(total - cobrado));
+    const totalCuotas = cuotas.length;
+    const pagadasCount = cuotas.filter((c) => c.pagada).length;
+    const parcialesCount = cuotas.filter((c) => !c.pagada && c.montoPagado > 0).length;
+    const progresoPct = total > 0 ? Math.min(100, Math.round((cobrado / total) * 100)) : 0;
+    const completado = totalCuotas > 0 && (pagadasCount === totalCuotas || saldo <= 0.005);
+
+    return {
+      total,
+      cobrado,
+      saldo,
+      totalCuotas,
+      pagadasCount,
+      parcialesCount,
+      progresoPct,
+      completado
+    };
+  }
+
+  function generateReceiptNumber(plan, cuotaNum) {
+    const year = new Date().getFullYear();
+    const shortTag = String(plan.id || '').replace(/[^a-z0-9]/gi, '').slice(-4).toUpperCase() || '0001';
+    return `R-${year}-${shortTag}-C${pad2(cuotaNum)}`;
+  }
+
+  function formatDateSlash(dateStr) {
+    const parts = parseDateStr(dateStr);
+    if (!parts) return dateStr || '—';
+    return `${pad2(parts.d)}/${pad2(parts.m)}/${parts.y}`;
   }
 
   function escapeHtml(str) {
@@ -308,6 +664,18 @@
     return fallback;
   }
 
+  function normalizePrioridad(val) {
+    const clean = String(val ?? '').trim().toLowerCase();
+    return Object.prototype.hasOwnProperty.call(PRIORIDAD_RANK, clean) ? clean : 'media';
+  }
+
+  function compareTasksByPriority(a, b) {
+    const rankA = PRIORIDAD_RANK[normalizePrioridad(a.prioridad)];
+    const rankB = PRIORIDAD_RANK[normalizePrioridad(b.prioridad)];
+    if (rankA !== rankB) return rankA - rankB;
+    return b.createdAt - a.createdAt;
+  }
+
   function sanitizeTask(raw) {
     if (!raw || typeof raw !== 'object') return null;
 
@@ -323,6 +691,7 @@
     if (!caratula && !accion) return null;
 
     const estado = raw.estado === 'a_terminar' ? 'a_terminar' : 'pendiente';
+    const prioridad = normalizePrioridad(raw.prioridad);
     const completada = Boolean(raw.completada);
     const createdAt = normalizeTimestamp(raw.createdAt, Date.now());
     const updatedAt = normalizeTimestamp(raw.updatedAt, createdAt);
@@ -337,6 +706,7 @@
       caratula: caratula || accion,
       accion: caratula ? accion : '',
       estado,
+      prioridad,
       completada,
       createdAt,
       updatedAt,
@@ -619,6 +989,28 @@
     }
   }
 
+  function loadLocalDeudas() {
+    try {
+      const raw = localStorage.getItem(LOCAL_DEUDAS_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      return parsed.map(sanitizeDeuda).filter(Boolean);
+    } catch (err) {
+      console.error('Error leyendo deudas locales:', err);
+      return [];
+    }
+  }
+
+  function saveLocalDeudas(deudas) {
+    try {
+      localStorage.setItem(LOCAL_DEUDAS_KEY, JSON.stringify(deudas));
+    } catch (err) {
+      console.error('Error guardando deudas locales:', err);
+      showToast('No se pudieron guardar los planes de deuda localmente.', 'error');
+    }
+  }
+
   function initStorage() {
     const config = window.FIREBASE_CONFIG;
     const configReady = hasValidFirebaseConfig(config);
@@ -628,12 +1020,15 @@
       state.mode = 'local';
       state.tasks = loadLocalTasks();
       state.audiencias = loadLocalAudiencias();
+      state.deudas = loadLocalDeudas();
+      state.audienciasLoaded = true;
       setCloudStatus(
         'local',
         'Modo local · Configurar Firestore',
         'Aún no se ingresaron credenciales reales en firebase-config.js. Estás trabajando en modo local (guardado en este navegador) con datos iniciales de ejemplo.'
       );
       renderAll();
+      maybeSendDailyNotification();
       return;
     }
 
@@ -641,6 +1036,8 @@
       state.mode = 'local';
       state.tasks = loadLocalTasks();
       state.audiencias = loadLocalAudiencias();
+      state.deudas = loadLocalDeudas();
+      state.audienciasLoaded = true;
       setCloudStatus(
         'offline',
         'Sin SDK de Firebase · Modo local',
@@ -648,10 +1045,11 @@
       );
       showAlertBanner(
         'Sin conexión con los servidores de Firebase',
-        'Se activó el respaldo local temporal para que puedas seguir viendo tus tareas y audiencias.',
+        'Se activó el respaldo local temporal para que puedas seguir viendo tus datos.',
         false
       );
       renderAll();
+      maybeSendDailyNotification();
       return;
     }
 
@@ -671,7 +1069,7 @@
       setCloudStatus(
         'offline',
         'Conectando a Firestore...',
-        `Conectando con el proyecto "${config.projectId}" (colecciones "${COLLECTION_NAME}" y "${AUDIENCIAS_COLLECTION}").`
+        `Conectando con el proyecto "${config.projectId}" (colecciones "${COLLECTION_NAME}", "${AUDIENCIAS_COLLECTION}" y "${DEUDAS_COLLECTION}").`
       );
 
       state.unsubscribe = db.collection(COLLECTION_NAME).onSnapshot(
@@ -692,11 +1090,11 @@
               'Estás sin internet. Los cambios se guardarán en caché y se sincronizarán automáticamente al reconectar.'
             );
           } else {
-            if (!state.audienciasError) hideAlertBanner();
+            if (!state.audienciasError && !state.deudasError) hideAlertBanner();
             setCloudStatus(
               'connected',
               'Firestore conectado',
-              `Sincronización en tiempo real activa con el proyecto "${config.projectId}" (colecciones "${COLLECTION_NAME}" y "${AUDIENCIAS_COLLECTION}").`
+              `Sincronización en tiempo real activa con el proyecto "${config.projectId}" (colecciones "${COLLECTION_NAME}", "${AUDIENCIAS_COLLECTION}" y "${DEUDAS_COLLECTION}").`
             );
           }
 
@@ -721,7 +1119,9 @@
           });
 
           state.audiencias = loaded;
+          state.audienciasLoaded = true;
           renderAll();
+          maybeSendDailyNotification();
         },
         (error) => {
           state.audienciasError = true;
@@ -734,12 +1134,38 @@
           );
         }
       );
+
+      state.unsubscribeDeudas = db.collection(DEUDAS_COLLECTION).onSnapshot(
+        { includeMetadataChanges: true },
+        (snapshot) => {
+          state.deudasError = false;
+          const loaded = [];
+          snapshot.forEach((doc) => {
+            const normalized = sanitizeDeuda({ id: doc.id, ...doc.data() });
+            if (normalized) loaded.push(normalized);
+          });
+
+          state.deudas = loaded;
+          renderAll();
+        },
+        (error) => {
+          state.deudasError = true;
+          console.error('Error en suscripción Firestore (deudas):', error);
+          const friendly = explainFirestoreError(error);
+          showAlertBanner(
+            `${friendly.title} (${DEUDAS_COLLECTION})`,
+            friendly.message,
+            true
+          );
+        }
+      );
     } catch (error) {
       console.error('Error inicializando Firebase:', error);
       const friendly = explainFirestoreError(error);
       state.mode = 'local';
       state.tasks = loadLocalTasks();
       state.audiencias = loadLocalAudiencias();
+      state.deudas = loadLocalDeudas();
       setCloudStatus('error', 'Error de configuración', friendly.message);
       showAlertBanner(friendly.title, friendly.message, true);
       renderAll();
@@ -949,16 +1375,24 @@
   async function toggleAudienciaRealizada(audId, markDone) {
     const aud = state.audiencias.find((a) => a.id === audId);
     if (!aud) return;
+    const isVenc = aud.tipo === 'vencimiento';
 
     try {
       await updateAudienciaFields(audId, {
         realizada: markDone,
         completedAt: markDone ? Date.now() : null
       });
-      showToast(
-        markDone ? 'Audiencia marcada como realizada.' : 'Audiencia restaurada a próximas.',
-        'success'
-      );
+      if (isVenc) {
+        showToast(
+          markDone ? 'Vencimiento marcado como realizado.' : 'Vencimiento restaurado a próximos.',
+          'success'
+        );
+      } else {
+        showToast(
+          markDone ? 'Audiencia marcada como realizada.' : 'Audiencia restaurada a próximas.',
+          'success'
+        );
+      }
     } catch (_) {
       // Ya notificado
     }
@@ -967,15 +1401,20 @@
   async function handleDeleteAudiencia(audId) {
     const aud = state.audiencias.find((a) => a.id === audId);
     if (!aud) return;
+    const isVenc = aud.tipo === 'vencimiento';
+    const labelTipo = isVenc ? 'el vencimiento' : 'la audiencia';
+    const whenText = isVenc
+      ? formatAudienciaDateShort(aud.fecha)
+      : `${formatAudienciaDateShort(aud.fecha)} · ${aud.hora} hs`;
 
     const confirmed = window.confirm(
-      `¿Eliminar la audiencia "${aud.caratula}" (${formatAudienciaDateShort(aud.fecha)} · ${aud.hora} hs)?\n\nEsta acción no se puede deshacer.`
+      `¿Eliminar ${labelTipo} "${aud.caratula}" (${whenText})?\n\nEsta acción no se puede deshacer.`
     );
     if (!confirmed) return;
 
     try {
       await deleteAudienciaPermanently(audId);
-      showToast('Audiencia eliminada.', 'warning');
+      showToast(isVenc ? 'Vencimiento eliminado.' : 'Audiencia eliminada.', 'warning');
     } catch (_) {
       // Ya notificado
     }
@@ -1112,6 +1551,107 @@
   }
 
   /* ==========================================================================
+     OPERACIONES CRUD DE DEUDAS (FIRESTORE / LOCAL)
+     ========================================================================== */
+
+  async function persistDeuda(plan) {
+    const clean = sanitizeDeuda(plan);
+    if (!clean) return;
+
+    if (state.mode === 'firestore' && state.db) {
+      try {
+        await state.db.collection(DEUDAS_COLLECTION).doc(clean.id).set(clean, { merge: true });
+      } catch (error) {
+        console.error('Error guardando plan de deuda en Firestore:', error);
+        const friendly = explainFirestoreError(error);
+        showAlertBanner(`${friendly.title} (${DEUDAS_COLLECTION})`, friendly.message, true);
+        showToast(friendly.title, 'error');
+        throw error;
+      }
+    } else {
+      const idx = state.deudas.findIndex((d) => d.id === clean.id);
+      if (idx >= 0) {
+        state.deudas[idx] = clean;
+      } else {
+        state.deudas.unshift(clean);
+      }
+      saveLocalDeudas(state.deudas);
+      renderAll();
+    }
+  }
+
+  async function updateDeudaFields(deudaId, patch) {
+    const current = state.deudas.find((d) => d.id === deudaId);
+    if (!current) return;
+
+    const updated = sanitizeDeuda({
+      ...current,
+      ...patch,
+      updatedAt: Date.now()
+    });
+    if (!updated) return;
+
+    if (state.mode === 'firestore' && state.db) {
+      try {
+        await state.db.collection(DEUDAS_COLLECTION).doc(deudaId).set(updated, { merge: true });
+      } catch (error) {
+        console.error('Error actualizando plan de deuda en Firestore:', error);
+        const friendly = explainFirestoreError(error);
+        showAlertBanner(`${friendly.title} (${DEUDAS_COLLECTION})`, friendly.message, true);
+        showToast(friendly.title, 'error');
+        throw error;
+      }
+    } else {
+      const idx = state.deudas.findIndex((d) => d.id === deudaId);
+      if (idx >= 0) {
+        state.deudas[idx] = updated;
+        saveLocalDeudas(state.deudas);
+        renderAll();
+      }
+    }
+  }
+
+  async function deleteDeudaPermanently(deudaId) {
+    if (state.mode === 'firestore' && state.db) {
+      try {
+        await state.db.collection(DEUDAS_COLLECTION).doc(deudaId).delete();
+      } catch (error) {
+        console.error('Error eliminando plan de deuda en Firestore:', error);
+        const friendly = explainFirestoreError(error);
+        showAlertBanner(`${friendly.title} (${DEUDAS_COLLECTION})`, friendly.message, true);
+        showToast(friendly.title, 'error');
+        throw error;
+      }
+    } else {
+      state.deudas = state.deudas.filter((d) => d.id !== deudaId);
+      saveLocalDeudas(state.deudas);
+      renderAll();
+    }
+  }
+
+  async function importDeudasBulk(importedDeudas) {
+    if (importedDeudas.length === 0) return;
+    if (state.mode === 'firestore' && state.db) {
+      const CHUNK_SIZE = 400;
+      for (let i = 0; i < importedDeudas.length; i += CHUNK_SIZE) {
+        const chunk = importedDeudas.slice(i, i + CHUNK_SIZE);
+        const batch = state.db.batch();
+        chunk.forEach((plan) => {
+          const ref = state.db.collection(DEUDAS_COLLECTION).doc(plan.id);
+          batch.set(ref, plan, { merge: true });
+        });
+        await batch.commit();
+      }
+    } else {
+      const map = new Map(state.deudas.map((d) => [d.id, d]));
+      importedDeudas.forEach((plan) => map.set(plan.id, plan));
+      state.deudas = Array.from(map.values());
+      saveLocalDeudas(state.deudas);
+      renderAll();
+    }
+  }
+
+  /* ==========================================================================
      RESPALDO JSON (EXPORTAR / IMPORTAR)
      ========================================================================== */
 
@@ -1120,14 +1660,20 @@
     const stamp = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}_${pad2(now.getHours())}-${pad2(now.getMinutes())}`;
     const filename = `respaldo-estudio-juridico-${stamp}.json`;
 
+    const audCount = state.audiencias.filter((a) => a.tipo !== 'vencimiento').length;
+    const vencCount = state.audiencias.filter((a) => a.tipo === 'vencimiento').length;
+
     const payload = {
       app: 'gestor-tareas-estudio-juridico',
-      version: 2,
+      version: 4,
       exportedAt: now.toISOString(),
       totalTareas: state.tasks.length,
-      totalAudiencias: state.audiencias.length,
+      totalAudiencias: audCount,
+      totalVencimientos: vencCount,
+      totalDeudas: state.deudas.length,
       tareas: state.tasks,
-      audiencias: state.audiencias
+      audiencias: state.audiencias,
+      deudas: state.deudas
     };
 
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
@@ -1140,7 +1686,10 @@
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
 
-    showToast(`Respaldo exportado (${state.tasks.length} tareas y ${state.audiencias.length} audiencias).`, 'success');
+    showToast(
+      `Respaldo exportado (${state.tasks.length} tareas, ${audCount} audiencias, ${vencCount} vencimientos y ${state.deudas.length} planes de deuda).`,
+      'success'
+    );
   }
 
   async function handleImportJsonFile(file) {
@@ -1155,28 +1704,37 @@
       const rawAudiencias = (!Array.isArray(parsed) && parsed && Array.isArray(parsed.audiencias))
         ? parsed.audiencias
         : null;
+      const rawDeudas = (!Array.isArray(parsed) && parsed && Array.isArray(parsed.deudas))
+        ? parsed.deudas
+        : null;
 
-      if (!rawTasks && !rawAudiencias) {
+      if (!rawTasks && !rawAudiencias && !rawDeudas) {
         showToast('El archivo JSON no tiene un formato de respaldo válido.', 'error');
         return;
       }
 
       const validTasks = rawTasks ? rawTasks.map(sanitizeTask).filter(Boolean) : [];
       const validAudiencias = rawAudiencias ? rawAudiencias.map(sanitizeAudiencia).filter(Boolean) : [];
+      const validDeudas = rawDeudas ? rawDeudas.map(sanitizeDeuda).filter(Boolean) : [];
 
-      if (validTasks.length === 0 && validAudiencias.length === 0) {
-        showToast('El archivo seleccionado no contiene tareas ni audiencias válidas para importar.', 'warning');
+      if (validTasks.length === 0 && validAudiencias.length === 0 && validDeudas.length === 0) {
+        showToast('El archivo seleccionado no contiene registros válidos para importar.', 'warning');
         return;
       }
 
       if (validTasks.length > 0) await importTasksBulk(validTasks);
       if (validAudiencias.length > 0) await importAudienciasBulk(validAudiencias);
+      if (validDeudas.length > 0) await importDeudasBulk(validDeudas);
 
       const destino = state.mode === 'firestore' ? 'Firestore' : 'el almacenamiento local';
+      const audOnly = validAudiencias.filter((a) => a.tipo !== 'vencimiento').length;
+      const vencOnly = validAudiencias.filter((a) => a.tipo === 'vencimiento').length;
       const parts = [];
       if (validTasks.length > 0) parts.push(`${validTasks.length} ${validTasks.length === 1 ? 'tarea' : 'tareas'}`);
-      if (validAudiencias.length > 0) parts.push(`${validAudiencias.length} ${validAudiencias.length === 1 ? 'audiencia' : 'audiencias'}`);
-      showToast(`Se importaron ${parts.join(' y ')} en ${destino}.`, 'success');
+      if (audOnly > 0) parts.push(`${audOnly} ${audOnly === 1 ? 'audiencia' : 'audiencias'}`);
+      if (vencOnly > 0) parts.push(`${vencOnly} ${vencOnly === 1 ? 'vencimiento' : 'vencimientos'}`);
+      if (validDeudas.length > 0) parts.push(`${validDeudas.length} ${validDeudas.length === 1 ? 'plan de deuda' : 'planes de deuda'}`);
+      showToast(`Se importaron ${parts.join(', ')} en ${destino}.`, 'success');
       closeModal('backupModal');
     } catch (error) {
       console.error('Error importando respaldo JSON:', error);
@@ -1207,31 +1765,210 @@
   function matchesAudienciaSearch(aud, query) {
     const q = normalizeText(query);
     if (!q) return true;
-    const modLabel = aud.modalidad === 'virtual' ? 'virtual zoom' : 'presencial';
-    const haystack = normalizeText(`${aud.caratula} ${aud.tipoOrganismo} ${aud.enlaceSala} ${modLabel} ${aud.fecha} ${aud.hora}`);
+    const isVenc = aud.tipo === 'vencimiento';
+    const typeLabel = isVenc ? 'vencimiento plazo oficio' : 'audiencia';
+    const modLabel = isVenc ? '' : (aud.modalidad === 'virtual' ? 'virtual zoom' : 'presencial');
+    const desc = isVenc ? aud.detalle : aud.tipoOrganismo;
+    const haystack = normalizeText(`${aud.caratula} ${desc} ${aud.enlaceSala} ${typeLabel} ${modLabel} ${aud.fecha} ${aud.hora}`);
     return haystack.includes(q);
   }
 
+  function matchesDeudaSearch(plan, query) {
+    const q = normalizeText(query);
+    if (!q) return true;
+    const cuotasText = (plan.cuotas || []).map((c) => `${c.medioPago} ${c.nota} ${c.numeroRecibo}`).join(' ');
+    const haystack = normalizeText(`${plan.cliente} ${plan.concepto} ${plan.periodicidad} ${cuotasText}`);
+    return haystack.includes(q);
+  }
+
+  /* ==========================================================================
+     MENÚ LATERAL, VISTAS Y NOTIFICACIONES DEL NAVEGADOR
+     ========================================================================== */
+
+  function applySidebarState() {
+    dom.appLayout.classList.toggle('sidebar-collapsed', state.sidebarCollapsed);
+  }
+
+  function closeMobileSidebar() {
+    dom.appLayout.classList.remove('sidebar-mobile-open');
+    dom.sidebarBackdrop.classList.add('hidden');
+  }
+
+  function openMobileSidebar() {
+    dom.appLayout.classList.add('sidebar-mobile-open');
+    dom.sidebarBackdrop.classList.remove('hidden');
+  }
+
   function setActiveView(view) {
-    state.activeView = view === 'audiencias' ? 'audiencias' : 'tareas';
+    const validViews = ['tareas', 'audiencias', 'deudas'];
+    state.activeView = validViews.includes(view) ? view : 'tareas';
+
+    const isTareas = state.activeView === 'tareas';
     const isAud = state.activeView === 'audiencias';
+    const isDeudas = state.activeView === 'deudas';
 
-    dom.tasksView.classList.toggle('hidden', isAud);
+    dom.tasksView.classList.toggle('hidden', !isTareas);
     dom.audienciasView.classList.toggle('hidden', !isAud);
-    dom.toggleAudienciasBtn.classList.toggle('is-active', isAud);
-    dom.toggleAudienciasBtn.setAttribute('aria-pressed', isAud ? 'true' : 'false');
-    dom.searchInput.placeholder = isAud
-      ? 'Buscar audiencias por carátula, organismo o fecha...'
-      : 'Buscar por apellido, cliente, expediente o acción...';
+    dom.deudasView.classList.toggle('hidden', !isDeudas);
 
+    document.querySelectorAll('[data-nav-view]').forEach((btn) => {
+      const active = btn.dataset.navView === state.activeView;
+      btn.classList.toggle('is-active', active);
+      if (active) btn.setAttribute('aria-current', 'page');
+      else btn.removeAttribute('aria-current');
+    });
+
+    const headerTitles = {
+      tareas: 'Gestor de Tareas',
+      audiencias: 'Audiencias y Vencimientos',
+      deudas: 'Deudas'
+    };
+    dom.headerViewTitle.textContent = headerTitles[state.activeView];
+
+    dom.searchInput.placeholder = isAud
+      ? 'Buscar audiencia o vencimiento...'
+      : (isDeudas ? 'Buscar plan por cliente o concepto...' : 'Buscar cliente, expediente o acción...');
+
+    closeMobileSidebar();
     renderAll();
+  }
+
+  function updateNotificationButtonUI() {
+    if (!('Notification' in window)) {
+      dom.enableNotifBtn.classList.add('hidden');
+      return;
+    }
+
+    const perm = Notification.permission;
+    dom.enableNotifBtn.classList.remove('is-granted', 'is-denied');
+
+    if (perm === 'granted') {
+      dom.enableNotifBtn.classList.add('is-granted');
+      dom.enableNotifLabel.textContent = 'Avisos activos';
+      dom.enableNotifBtn.title = 'Notificaciones activas: se avisa 1 vez al día si hay audiencias o vencimientos hoy o mañana.';
+    } else if (perm === 'denied') {
+      dom.enableNotifBtn.classList.add('is-denied');
+      dom.enableNotifLabel.textContent = 'Avisos bloqueados';
+      dom.enableNotifBtn.title = 'Permiso bloqueado en el navegador. Habilitalo desde el ícono de candado/ajustes de la barra de direcciones.';
+    } else {
+      dom.enableNotifLabel.textContent = 'Activar avisos';
+      dom.enableNotifBtn.title = 'Activar notificaciones del navegador para audiencias y vencimientos de hoy o mañana.';
+    }
+  }
+
+  async function handleEnableNotificationsClick() {
+    if (!('Notification' in window)) {
+      showToast('Este navegador no soporta notificaciones de escritorio.', 'warning');
+      return;
+    }
+
+    if (Notification.permission === 'granted') {
+      showToast('Los avisos diarios ya están activados en este navegador.', 'info');
+      maybeSendDailyNotification();
+      return;
+    }
+
+    if (Notification.permission === 'denied') {
+      showToast('Los avisos están bloqueados en este navegador. Habilitalos desde la configuración del sitio.', 'warning');
+      return;
+    }
+
+    try {
+      const result = await Notification.requestPermission();
+      updateNotificationButtonUI();
+      if (result === 'granted') {
+        showToast('Avisos activados. Recibirás una notificación diaria si tenés audiencias o vencimientos hoy o mañana.', 'success');
+        maybeSendDailyNotification();
+      } else {
+        showToast('No se otorgó permiso para notificaciones.', 'info');
+      }
+    } catch (err) {
+      console.error('Error solicitando permiso de notificaciones:', err);
+      showToast('No se pudo solicitar permiso de notificaciones.', 'error');
+    }
+  }
+
+  function maybeSendDailyNotification() {
+    if (!state.audienciasLoaded) return;
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+
+    const todayStr = getLocalDateStr();
+    try {
+      if (localStorage.getItem(LAST_NOTIF_DATE_KEY) === todayStr) return;
+    } catch (_) {
+      // Continuamos si localStorage no está disponible
+    }
+
+    const { todayItems, tomorrowItems } = getTodayAndTomorrowAgenda();
+    if (todayItems.length === 0 && tomorrowItems.length === 0) return;
+
+    const lines = [];
+    if (todayItems.length > 0) {
+      lines.push(`HOY: ${formatEventMixSummary(todayItems)}`);
+    }
+    if (tomorrowItems.length > 0) {
+      lines.push(`MAÑANA: ${formatEventMixSummary(tomorrowItems)}`);
+    }
+
+    const preview = [...todayItems, ...tomorrowItems]
+      .slice(0, 2)
+      .map((i) => `• ${i.caratula}`)
+      .join('\n');
+
+    try {
+      const notif = new Notification('Agenda próxima - Estudio Jurídico', {
+        body: `${lines.join(' · ')}\n${preview}`,
+        tag: `agenda-${todayStr}`
+      });
+
+      notif.onclick = () => {
+        window.focus();
+        setActiveView('audiencias');
+        notif.close();
+      };
+
+      try {
+        localStorage.setItem(LAST_NOTIF_DATE_KEY, todayStr);
+      } catch (_) {
+        // Ignorar
+      }
+    } catch (err) {
+      console.error('No se pudo mostrar la notificación:', err);
+    }
+  }
+
+  function renderTodayAgendaBanner() {
+    const { todayItems, tomorrowItems } = getTodayAndTomorrowAgenda();
+    const total = todayItems.length + tomorrowItems.length;
+
+    if (total === 0) {
+      dom.todayAgendaBanner.classList.add('hidden');
+      return;
+    }
+
+    const segments = [];
+    if (todayItems.length > 0) {
+      segments.push(`HOY: ${formatEventMixSummary(todayItems)}`);
+    }
+    if (tomorrowItems.length > 0) {
+      segments.push(`MAÑANA: ${formatEventMixSummary(tomorrowItems)}`);
+    }
+
+    dom.todayAgendaTitle.textContent = todayItems.length > 0
+      ? 'Atención — Agenda de hoy y mañana:'
+      : 'Recordatorio para mañana:';
+    dom.todayAgendaMessage.textContent = segments.join('  ·  ');
+    dom.todayAgendaBanner.classList.remove('hidden');
   }
 
   function renderAll() {
     renderHeaderMeta();
+    renderTodayAgendaBanner();
     if (state.activeView === 'audiencias') {
       renderAudienciasSection();
-    } else {
+    } else if (state.activeView === 'deudas') {
+      renderDeudasSection();
+    } else if (state.activeView === 'tareas') {
       renderRadar();
       renderMateriasTabs();
       renderMateriaPanel();
@@ -1249,15 +1986,24 @@
     const upcoming7 = getUpcoming7DaysCount();
     dom.audienciasWeekBadge.textContent = String(upcoming7);
     dom.audienciasWeekBadge.classList.toggle('has-upcoming', upcoming7 > 0);
-    dom.audienciasTopSummary.textContent = `${upcoming7} ${upcoming7 === 1 ? 'audiencia' : 'audiencias'} en los próximos 7 días`;
+    dom.audienciasTopSummary.textContent = `${upcoming7} ${upcoming7 === 1 ? 'evento' : 'eventos'} en los próximos 7 días`;
+
+    const activeDeudasCount = state.deudas.filter((d) => !computeDeudaMetrics(d).completado).length;
+    dom.deudasActiveBadge.textContent = String(activeDeudasCount);
+    dom.deudasActiveBadge.classList.toggle('has-upcoming', activeDeudasCount > 0);
 
     const hasQuery = state.searchQuery.trim().length > 0;
     dom.clearSearchBtn.classList.toggle('hidden', !hasQuery);
 
     if (hasQuery) {
-      const activeMatches = state.activeView === 'audiencias'
-        ? state.audiencias.filter((a) => matchesAudienciaSearch(a, state.searchQuery)).length
-        : state.tasks.filter((t) => !t.completada && matchesSearch(t, state.searchQuery)).length;
+      let activeMatches = 0;
+      if (state.activeView === 'audiencias') {
+        activeMatches = state.audiencias.filter((a) => matchesAudienciaSearch(a, state.searchQuery)).length;
+      } else if (state.activeView === 'deudas') {
+        activeMatches = state.deudas.filter((d) => matchesDeudaSearch(d, state.searchQuery)).length;
+      } else {
+        activeMatches = state.tasks.filter((t) => !t.completada && matchesSearch(t, state.searchQuery)).length;
+      }
       dom.searchCount.textContent = `${activeMatches} ${activeMatches === 1 ? 'resultado' : 'resultados'}`;
       dom.searchCount.classList.remove('hidden');
     } else {
@@ -1391,7 +2137,7 @@
       // Búsqueda global: muestra coincidencias de cualquier materia
       const matches = activeMateriaTasks
         .filter((t) => matchesSearch(t, query))
-        .sort((a, b) => b.createdAt - a.createdAt);
+        .sort(compareTasksByPriority);
 
       dom.materiaPanel.removeAttribute('data-materia');
 
@@ -1426,7 +2172,7 @@
     const materiaNombre = MATERIA_MAP[materiaId] || 'Materia';
     const colAll = activeMateriaTasks
       .filter((t) => t.materia === materiaId)
-      .sort((a, b) => b.createdAt - a.createdAt);
+      .sort(compareTasksByPriority);
 
     const pendientesCount = colAll.filter((t) => t.estado === 'pendiente').length;
     const aTerminarCount = colAll.filter((t) => t.estado === 'a_terminar').length;
@@ -1475,6 +2221,10 @@
     const stateClass = isPendiente ? 'state-pendiente' : 'state-a_terminar';
     const nextStateLabel = isPendiente ? 'A terminar' : 'Pendiente';
 
+    const prioridad = normalizePrioridad(task.prioridad);
+    const prioLabel = PRIORIDAD_LABEL[prioridad] || 'Media';
+    const prioCardClass = prioridad === 'alta' ? 'is-prio-alta' : '';
+
     const age = formatAgeInfo(task.createdAt);
     const staleCardClass = age.level === 'alert'
       ? 'is-very-stale'
@@ -1492,22 +2242,29 @@
       : '';
 
     return `
-      <article class="task-card ${staleCardClass}" data-task-id="${escapeHtml(task.id)}">
+      <article class="task-card ${staleCardClass} ${prioCardClass}" data-task-id="${escapeHtml(task.id)}">
         <div class="task-card-top">
-          <button
-            type="button"
-            class="state-toggle-btn ${stateClass}"
-            data-action="toggle-state"
-            data-task-id="${escapeHtml(task.id)}"
-            title="Clic para cambiar a ${nextStateLabel}"
-          >
-            <span class="state-dot" aria-hidden="true"></span>
-            <span>${stateLabel}</span>
-            <svg class="swap-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M7 16V4m0 0L3 8m4-4 4 4" />
-              <path d="M17 8v12m0 0 4-4m-4 4-4-4" />
-            </svg>
-          </button>
+          <div class="task-card-badges">
+            <button
+              type="button"
+              class="state-toggle-btn ${stateClass}"
+              data-action="toggle-state"
+              data-task-id="${escapeHtml(task.id)}"
+              title="Clic para cambiar a ${nextStateLabel}"
+            >
+              <span class="state-dot" aria-hidden="true"></span>
+              <span>${stateLabel}</span>
+              <svg class="swap-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M7 16V4m0 0L3 8m4-4 4 4" />
+                <path d="M17 8v12m0 0 4-4m-4 4-4-4" />
+              </svg>
+            </button>
+
+            <span class="priority-badge prio-${prioridad}" title="Prioridad ${prioLabel}">
+              <span class="prio-dot" aria-hidden="true"></span>
+              <span>${prioLabel}</span>
+            </span>
+          </div>
 
           <div class="task-card-actions">
             ${materiaBadgeHtml}
@@ -1616,12 +2373,267 @@
   function renderBackupStats() {
     const active = state.tasks.filter((t) => !t.completada).length;
     const completed = state.tasks.length - active;
-    const audProximas = state.audiencias.filter((a) => !a.realizada).length;
-    dom.backupStatsText.textContent = `${state.tasks.length} tareas (${active} activas · ${completed} completadas) · ${state.audiencias.length} audiencias (${audProximas} próximas)`;
+    const audTotal = state.audiencias.filter((a) => a.tipo !== 'vencimiento').length;
+    const vencTotal = state.audiencias.filter((a) => a.tipo === 'vencimiento').length;
+    dom.backupStatsText.textContent = `${state.tasks.length} tareas (${active} activas · ${completed} completadas) · ${audTotal} audiencias · ${vencTotal} vencimientos · ${state.deudas.length} planes de deuda`;
   }
 
   /* ==========================================================================
-     RENDERIZADO DE AUDIENCIAS (CALENDARIO + LISTA CRONOLÓGICA)
+     RENDERIZADO DE DEUDAS (PLANES DE PAGO, CUOTAS Y RECIBOS IMPRIMIBLES)
+     ========================================================================== */
+
+  function renderDeudasSection() {
+    const todayStr = getLocalDateStr();
+    const query = state.searchQuery.trim();
+    const filter = state.deudasFilter; // 'activos' | 'completados' | 'todos'
+
+    document.querySelectorAll('[data-deuda-filter]').forEach((btn) => {
+      const active = btn.dataset.deudaFilter === filter;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+
+    const enriched = state.deudas.map((plan) => ({
+      plan,
+      metrics: computeDeudaMetrics(plan)
+    }));
+
+    const activosCount = enriched.filter((e) => !e.metrics.completado).length;
+    const completadosCount = enriched.length - activosCount;
+    dom.deudasTopSummary.textContent = `${activosCount} ${activosCount === 1 ? 'activo' : 'activos'} · ${completadosCount} ${completadosCount === 1 ? 'completado' : 'completados'}`;
+
+    let visible = enriched;
+    if (filter === 'activos') visible = visible.filter((e) => !e.metrics.completado);
+    else if (filter === 'completados') visible = visible.filter((e) => e.metrics.completado);
+
+    if (query) {
+      visible = visible.filter((e) => matchesDeudaSearch(e.plan, query));
+    }
+
+    visible.sort((a, b) => {
+      if (a.metrics.completado !== b.metrics.completado) {
+        return a.metrics.completado ? 1 : -1;
+      }
+      return b.plan.createdAt - a.plan.createdAt;
+    });
+
+    // KPIs de la vista filtrada actual
+    const sumTotal = visible.reduce((acc, e) => acc + e.metrics.total, 0);
+    const sumCobrado = visible.reduce((acc, e) => acc + e.metrics.cobrado, 0);
+    const sumSaldo = visible.reduce((acc, e) => acc + e.metrics.saldo, 0);
+    dom.deudasKpiTotal.textContent = formatCurrency(sumTotal);
+    dom.deudasKpiCobrado.textContent = formatCurrency(sumCobrado);
+    dom.deudasKpiSaldo.textContent = formatCurrency(sumSaldo);
+
+    if (visible.length === 0) {
+      let emptyMsg = 'No hay planes de pago cargados todavía.';
+      if (query) emptyMsg = `No se encontraron planes de pago para «${query}».`;
+      else if (filter === 'activos' && enriched.length > 0) emptyMsg = 'No hay planes activos pendientes de cobro.';
+      else if (filter === 'completados') emptyMsg = 'Todavía no hay planes de pago completados.';
+
+      dom.deudasList.innerHTML = `
+        <div class="materia-panel">
+          <div class="column-empty">
+            <span>${escapeHtml(emptyMsg)}</span>
+            ${filter !== 'completados'
+              ? `<button type="button" class="btn btn-secondary" data-action="new-deuda">+ Crear primer plan de pagos</button>`
+              : ''}
+          </div>
+        </div>
+      `;
+      return;
+    }
+
+    dom.deudasList.innerHTML = visible.map(({ plan, metrics }) => {
+      const perLabel = PERIODICIDAD_LABEL[plan.periodicidad] || 'Mensual';
+      const statusPill = metrics.completado
+        ? `<span class="deuda-status-pill is-completado">Completado</span>`
+        : `<span class="deuda-status-pill is-activo">Activo</span>`;
+
+      const progressText = metrics.parcialesCount > 0
+        ? `${metrics.pagadasCount}/${metrics.totalCuotas} cuotas (${metrics.parcialesCount} parcial)`
+        : `${metrics.pagadasCount}/${metrics.totalCuotas} cuotas`;
+
+      const cuotasHtml = plan.cuotas.map((cuota) => {
+        const isPaid = cuota.pagada;
+        const isPartial = !isPaid && cuota.montoPagado > 0;
+        const isOverdue = !isPaid && diffCalendarDays(cuota.fechaVencimiento, todayStr) < 0;
+        const remaining = Math.max(0, roundMoney(cuota.monto - cuota.montoPagado));
+
+        const rowClasses = [
+          'cuota-row',
+          isPaid ? 'is-paid' : '',
+          isPartial ? 'is-partial' : '',
+          isOverdue && !isPartial ? 'is-overdue' : ''
+        ].filter(Boolean).join(' ');
+
+        const checkClass = isPaid
+          ? 'is-checked'
+          : (isPartial ? 'is-partial-check' : '');
+
+        const checkIcon = isPaid
+          ? `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12" /></svg>`
+          : (isPartial
+            ? `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><line x1="6" y1="12" x2="18" y2="12" /></svg>`
+            : '');
+
+        let statusPillHtml = `<span class="cuota-pill pill-pendiente">Pendiente</span>`;
+        if (isPaid) statusPillHtml = `<span class="cuota-pill pill-pagada">Pagada</span>`;
+        else if (isPartial) statusPillHtml = `<span class="cuota-pill pill-parcial">Pago parcial</span>`;
+
+        const pagoMetaParts = [];
+        if (cuota.fechaPago) pagoMetaParts.push(`Cobrado el ${formatDateSlash(cuota.fechaPago)}`);
+        if (cuota.medioPago) pagoMetaParts.push(cuota.medioPago);
+        if (cuota.nota) pagoMetaParts.push(cuota.nota);
+        const pagoMetaHtml = pagoMetaParts.length > 0
+          ? `<span>${escapeHtml(pagoMetaParts.join(' · '))}</span>`
+          : '';
+
+        const reciboBtnHtml = cuota.montoPagado > 0
+          ? `
+            <button type="button" class="btn-recibo" data-action="print-recibo" data-deuda-id="${escapeHtml(plan.id)}" data-cuota-num="${cuota.numero}" title="Generar recibo imprimible">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                <polyline points="14 2 14 8 20 8" />
+                <line x1="16" y1="13" x2="8" y2="13" />
+                <line x1="16" y1="17" x2="8" y2="17" />
+              </svg>
+              <span>Recibo</span>
+            </button>
+          `
+          : '';
+
+        const cobrarBtnHtml = !isPaid
+          ? `<button type="button" class="btn-cobrar-inline" data-action="open-pago" data-deuda-id="${escapeHtml(plan.id)}" data-cuota-num="${cuota.numero}">${isPartial ? 'Completar' : 'Cobrar'}</button>`
+          : '';
+
+        return `
+          <div class="${rowClasses}">
+            <button
+              type="button"
+              class="cuota-check-btn ${checkClass}"
+              data-action="toggle-cuota"
+              data-deuda-id="${escapeHtml(plan.id)}"
+              data-cuota-num="${cuota.numero}"
+              title="${isPaid ? 'Desmarcar cuota como pagada' : 'Registrar pago de esta cuota'}"
+              aria-label="${isPaid ? 'Cuota pagada' : 'Marcar cuota como pagada'}"
+            >
+              ${checkIcon}
+            </button>
+
+            <div class="cuota-num-col">
+              <strong>Cuota ${cuota.numero}</strong>
+              <span class="cuota-due ${isOverdue ? 'is-overdue-text' : ''}">
+                Vto. ${escapeHtml(formatDateSlash(cuota.fechaVencimiento))}${isOverdue ? ' · Vencida' : ''}
+              </span>
+            </div>
+
+            <div class="cuota-amount-col">
+              <span class="cuota-amount-main">${escapeHtml(formatCurrency(cuota.monto))}</span>
+              ${isPartial
+                ? `<span class="cuota-partial-detail">Abonado: ${escapeHtml(formatCurrency(cuota.montoPagado))} · Resta: ${escapeHtml(formatCurrency(remaining))}</span>`
+                : ''}
+            </div>
+
+            <div class="cuota-status-col">
+              ${statusPillHtml}
+              ${pagoMetaHtml}
+            </div>
+
+            <div class="cuota-actions-col">
+              ${cobrarBtnHtml}
+              ${reciboBtnHtml}
+              <button
+                type="button"
+                class="icon-btn"
+                data-action="edit-cuota"
+                data-deuda-id="${escapeHtml(plan.id)}"
+                data-cuota-num="${cuota.numero}"
+                title="Editar monto o vencimiento de esta cuota"
+                aria-label="Editar cuota"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 20h9" />
+                  <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
+                </svg>
+              </button>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      return `
+        <article class="deuda-card ${metrics.completado ? 'is-completed' : ''}" data-deuda-id="${escapeHtml(plan.id)}">
+          <header class="deuda-card-header">
+            <div class="deuda-card-top">
+              <div class="deuda-title-wrap">
+                <div class="deuda-title-row">
+                  <h3>${highlightMatch(plan.cliente, query)}</h3>
+                  <span class="deuda-concepto-pill">${highlightMatch(plan.concepto, query)}</span>
+                  ${statusPill}
+                </div>
+                <span class="deuda-meta-sub">
+                  Periodicidad: ${escapeHtml(perLabel)} · Primer vencimiento: ${escapeHtml(formatDateSlash(plan.fechaInicio))}
+                </span>
+              </div>
+
+              <div class="deuda-card-actions">
+                <button type="button" class="btn btn-secondary btn-xs" data-action="print-resumen" data-deuda-id="${escapeHtml(plan.id)}">
+                  Resumen / Estado de cuenta
+                </button>
+                <button type="button" class="icon-btn" data-action="edit-deuda" data-deuda-id="${escapeHtml(plan.id)}" title="Editar cliente o concepto" aria-label="Editar plan">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M12 20h9" />
+                    <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
+                  </svg>
+                </button>
+                <button type="button" class="icon-btn btn-delete" data-action="delete-deuda" data-deuda-id="${escapeHtml(plan.id)}" title="Eliminar plan de pagos" aria-label="Eliminar plan">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="3 6 5 6 21 6" />
+                    <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                    <path d="M10 11v6" />
+                    <path d="M14 11v6" />
+                    <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            <div class="deuda-metrics-bar">
+              <div class="deuda-metric">
+                <span>Total</span>
+                <strong>${escapeHtml(formatCurrency(metrics.total))}</strong>
+              </div>
+              <div class="deuda-metric metric-cobrado">
+                <span>Cobrado</span>
+                <strong>${escapeHtml(formatCurrency(metrics.cobrado))}</strong>
+              </div>
+              <div class="deuda-metric metric-saldo ${metrics.saldo <= 0.005 ? 'is-zero' : ''}">
+                <span>Saldo pendiente</span>
+                <strong>${escapeHtml(formatCurrency(metrics.saldo))}</strong>
+              </div>
+              <div class="deuda-progress-col">
+                <div class="deuda-progress-labels">
+                  <span>Progreso: <strong>${escapeHtml(progressText)}</strong></span>
+                  <span>${metrics.progresoPct}%</span>
+                </div>
+                <div class="deuda-progress-track">
+                  <div class="deuda-progress-fill" style="width: ${metrics.progresoPct}%;"></div>
+                </div>
+              </div>
+            </div>
+          </header>
+
+          <div class="cuotas-list">
+            ${cuotasHtml}
+          </div>
+        </article>
+      `;
+    }).join('');
+  }
+
+  /* ==========================================================================
+     RENDERIZADO DE AUDIENCIAS Y VENCIMIENTOS (CALENDARIO + LISTA CRONOLÓGICA)
      ========================================================================== */
 
   function renderAudienciasSection() {
@@ -1641,15 +2653,20 @@
     });
     dom.calendarMonthLabel.textContent = rawMonthLabel.charAt(0).toUpperCase() + rawMonthLabel.slice(1);
 
-    // Agrupamos audiencias por fecha para mostrar indicadores visuales
+    // Agrupamos audiencias y vencimientos por fecha para diferenciarlos visualmente
     const byDate = new Map();
-    state.audiencias.forEach((aud) => {
-      if (!byDate.has(aud.fecha)) {
-        byDate.set(aud.fecha, { pending: 0, done: 0 });
+    state.audiencias.forEach((item) => {
+      if (!byDate.has(item.fecha)) {
+        byDate.set(item.fecha, { audPending: 0, vencPending: 0, done: 0 });
       }
-      const entry = byDate.get(aud.fecha);
-      if (aud.realizada) entry.done += 1;
-      else entry.pending += 1;
+      const entry = byDate.get(item.fecha);
+      if (item.realizada) {
+        entry.done += 1;
+      } else if (item.tipo === 'vencimiento') {
+        entry.vencPending += 1;
+      } else {
+        entry.audPending += 1;
+      }
     });
 
     // Lunes = 0 .. Domingo = 6
@@ -1668,11 +2685,19 @@
 
       let indicatorHtml = '';
       if (counts) {
-        if (counts.pending > 0) {
-          const dotClass = isToday ? 'cal-dot dot-urgent-today' : 'cal-dot';
-          indicatorHtml = counts.pending > 1
-            ? `<span class="${dotClass}"></span><span class="cal-count-mini">${counts.pending}</span>`
-            : `<span class="${dotClass}"></span>`;
+        const totalPending = counts.audPending + counts.vencPending;
+        if (totalPending > 0) {
+          const dots = [];
+          if (counts.audPending > 0) {
+            dots.push(`<span class="cal-dot ${isToday ? 'dot-urgent-today' : ''}"></span>`);
+          }
+          if (counts.vencPending > 0) {
+            dots.push(`<span class="cal-dot dot-vencimiento"></span>`);
+          }
+          if (totalPending > 1) {
+            dots.push(`<span class="cal-count-mini">${totalPending}</span>`);
+          }
+          indicatorHtml = dots.join('');
         } else if (counts.done > 0) {
           indicatorHtml = `<span class="cal-dot dot-done-only"></span>`;
         }
@@ -1685,9 +2710,14 @@
         isSelected ? 'is-selected' : ''
       ].filter(Boolean).join(' ');
 
-      const tooltip = counts
-        ? `${formatAudienciaDateShort(cellStr)} — ${counts.pending} próximas, ${counts.done} realizadas`
-        : formatAudienciaDateShort(cellStr);
+      let tooltip = formatAudienciaDateShort(cellStr);
+      if (counts) {
+        const parts = [];
+        if (counts.audPending > 0) parts.push(`${counts.audPending} ${counts.audPending === 1 ? 'audiencia' : 'audiencias'}`);
+        if (counts.vencPending > 0) parts.push(`${counts.vencPending} ${counts.vencPending === 1 ? 'vencimiento' : 'vencimientos'}`);
+        if (counts.done > 0) parts.push(`${counts.done} realizados`);
+        tooltip = `${tooltip} — ${parts.join(', ')}`;
+      }
 
       cellsHtml.push(`
         <button
@@ -1711,35 +2741,48 @@
   function renderAudienciasList() {
     const todayStr = getLocalDateStr();
     const isRealizadas = state.audienciasFilter === 'realizadas';
+    const typeFilter = state.audienciasTypeFilter; // 'todos' | 'audiencia' | 'vencimiento'
     const selectedDate = state.selectedCalendarDate;
     const query = state.searchQuery.trim();
 
-    // Actualizamos pestañas del filtro Próximas / Realizadas
     document.querySelectorAll('[data-aud-filter]').forEach((btn) => {
       const active = btn.dataset.audFilter === state.audienciasFilter;
       btn.classList.toggle('is-active', active);
       btn.setAttribute('aria-selected', active ? 'true' : 'false');
     });
 
-    let items = state.audiencias.filter((aud) => (isRealizadas ? aud.realizada : !aud.realizada));
+    document.querySelectorAll('[data-aud-type]').forEach((btn) => {
+      const active = btn.dataset.audType === typeFilter;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+
+    let items = state.audiencias.filter((item) => (isRealizadas ? item.realizada : !item.realizada));
+
+    if (typeFilter !== 'todos') {
+      items = items.filter((item) => item.tipo === typeFilter);
+    }
 
     if (selectedDate) {
-      items = items.filter((aud) => aud.fecha === selectedDate);
+      items = items.filter((item) => item.fecha === selectedDate);
     }
 
     if (query) {
-      items = items.filter((aud) => matchesAudienciaSearch(aud, query));
+      items = items.filter((item) => matchesAudienciaSearch(item, query));
     }
 
     items.sort((a, b) => {
-      const keyA = `${a.fecha} ${a.hora}`;
-      const keyB = `${b.fecha} ${b.hora}`;
+      const keyA = `${a.fecha} ${a.hora || '00:00'}`;
+      const keyB = `${b.fecha} ${b.hora || '00:00'}`;
       return isRealizadas ? keyB.localeCompare(keyA) : keyA.localeCompare(keyB);
     });
 
-    dom.audienciasListTitle.textContent = isRealizadas
-      ? 'Audiencias Realizadas'
-      : 'Próximas Audiencias';
+    const titleMap = {
+      todos: isRealizadas ? 'Audiencias y Vencimientos Realizados' : 'Próximas Audiencias y Vencimientos',
+      audiencia: isRealizadas ? 'Audiencias Realizadas' : 'Próximas Audiencias',
+      vencimiento: isRealizadas ? 'Vencimientos Realizados' : 'Próximos Vencimientos'
+    };
+    dom.audienciasListTitle.textContent = titleMap[typeFilter] || titleMap.todos;
     dom.audienciasListCount.textContent = String(items.length);
 
     if (selectedDate) {
@@ -1752,112 +2795,148 @@
 
     if (items.length === 0) {
       let emptyMsg = isRealizadas
-        ? 'Todavía no hay audiencias marcadas como realizadas.'
-        : 'No hay audiencias próximas cargadas.';
+        ? 'Todavía no hay registros marcados como realizados.'
+        : 'No hay audiencias ni vencimientos próximos cargados.';
+
+      if (typeFilter === 'audiencia') {
+        emptyMsg = isRealizadas ? 'No hay audiencias realizadas.' : 'No hay audiencias próximas cargadas.';
+      } else if (typeFilter === 'vencimiento') {
+        emptyMsg = isRealizadas ? 'No hay vencimientos realizados.' : 'No hay vencimientos próximos cargados.';
+      }
 
       if (selectedDate) {
-        emptyMsg = `No hay audiencias ${isRealizadas ? 'realizadas' : 'próximas'} para el ${formatAudienciaDateShort(selectedDate)}.`;
+        emptyMsg = `No hay registros ${isRealizadas ? 'realizados' : 'próximos'} para el ${formatAudienciaDateShort(selectedDate)}.`;
       } else if (query) {
-        emptyMsg = `No se encontraron audiencias que coincidan con «${query}».`;
+        emptyMsg = `No se encontraron audiencias ni vencimientos para «${query}».`;
       }
 
       dom.audienciasList.innerHTML = `
         <div class="column-empty">
           <span>${escapeHtml(emptyMsg)}</span>
           ${!isRealizadas
-            ? `<button type="button" class="btn btn-secondary" data-action="new-audiencia">+ Agendar audiencia</button>`
+            ? `<div class="audiencias-topbar-actions">
+                <button type="button" class="btn btn-secondary btn-sm" data-action="new-audiencia">+ Nueva Audiencia</button>
+                <button type="button" class="btn btn-secondary btn-sm" data-action="new-vencimiento">+ Nuevo Vencimiento</button>
+              </div>`
             : ''}
         </div>
       `;
       return;
     }
 
-    dom.audienciasList.innerHTML = items.map((aud) => {
-      const diff = diffCalendarDays(aud.fecha, todayStr);
+    dom.audienciasList.innerHTML = items.map((item) => {
+      const isVenc = item.tipo === 'vencimiento';
+      const diff = diffCalendarDays(item.fecha, todayStr);
       let dayTagHtml = '';
-      let cardStateClass = '';
+      let cardStateClass = isVenc ? 'is-vencimiento-card' : '';
 
-      if (aud.realizada) {
-        cardStateClass = 'is-done-card';
-        dayTagHtml = `<span class="aud-day-tag">Realizada</span>`;
+      if (item.realizada) {
+        cardStateClass += ' is-done-card';
+        dayTagHtml = `<span class="aud-day-tag">${isVenc ? 'Realizado' : 'Realizada'}</span>`;
       } else if (diff === 0) {
-        cardStateClass = 'is-today-card';
+        cardStateClass += ' is-today-card';
         dayTagHtml = `<span class="aud-day-tag tag-hoy">HOY</span>`;
       } else if (diff === 1) {
-        cardStateClass = 'is-tomorrow-card';
+        cardStateClass += ' is-tomorrow-card';
         dayTagHtml = `<span class="aud-day-tag tag-manana">MAÑANA</span>`;
       } else if (diff < 0) {
-        cardStateClass = 'is-past-card';
-        dayTagHtml = `<span class="aud-day-tag tag-pasada">Pasada</span>`;
+        cardStateClass += ' is-past-card';
+        dayTagHtml = `<span class="aud-day-tag tag-pasada">${isVenc ? 'Vencido' : 'Pasada'}</span>`;
       } else {
         dayTagHtml = `<span class="aud-day-tag">En ${diff} días</span>`;
       }
 
-      const isVirtual = aud.modalidad === 'virtual';
-      const modPillHtml = isVirtual
-        ? `
-          <span class="mod-pill pill-virtual">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polygon points="23 7 16 12 23 17 23 7" />
-              <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
-            </svg>
-            <span>Virtual / Zoom</span>
-          </span>
-        `
-        : `
-          <span class="mod-pill pill-presencial">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
-              <circle cx="12" cy="10" r="3" />
-            </svg>
-            <span>Presencial</span>
-          </span>
-        `;
+      const typePillHtml = isVenc
+        ? `<span class="event-type-pill pill-type-vencimiento">VENCIMIENTO</span>`
+        : `<span class="event-type-pill pill-type-audiencia">AUDIENCIA</span>`;
 
-      let enlaceHtml = '';
-      if (isVirtual && aud.enlaceSala) {
-        enlaceHtml = isValidHttpUrl(aud.enlaceSala)
-          ? `<a href="${escapeHtml(aud.enlaceSala)}" target="_blank" rel="noopener noreferrer" class="aud-link-btn">Abrir sala ↗</a>`
-          : `<span class="aud-sala-text">${highlightMatch(aud.enlaceSala, query)}</span>`;
+      let metaRowHtml = '';
+      if (isVenc) {
+        const inicioShort = item.fechaInicio ? formatAudienciaDateShort(item.fechaInicio) : '';
+        const diasLabel = item.diasHabiles
+          ? `${item.diasHabiles} ${item.diasHabiles === 1 ? 'día hábil' : 'días hábiles'}`
+          : '';
+        const calcText = [inicioShort ? `Inicio ${inicioShort}` : '', diasLabel].filter(Boolean).join(' · ');
+        metaRowHtml = `
+          ${calcText ? `<span class="venc-info-pill">${escapeHtml(calcText)}</span>` : ''}
+          ${item.fechaAjustadaManual ? `<span class="venc-info-pill is-manual">Fecha ajustada manualmente</span>` : ''}
+        `;
+      } else {
+        const isVirtual = item.modalidad === 'virtual';
+        const modPillHtml = isVirtual
+          ? `
+            <span class="mod-pill pill-virtual">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="23 7 16 12 23 17 23 7" />
+                <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
+              </svg>
+              <span>Virtual / Zoom</span>
+            </span>
+          `
+          : `
+            <span class="mod-pill pill-presencial">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
+                <circle cx="12" cy="10" r="3" />
+              </svg>
+              <span>Presencial</span>
+            </span>
+          `;
+
+        let enlaceHtml = '';
+        if (isVirtual && item.enlaceSala) {
+          enlaceHtml = isValidHttpUrl(item.enlaceSala)
+            ? `<a href="${escapeHtml(item.enlaceSala)}" target="_blank" rel="noopener noreferrer" class="aud-link-btn">Abrir sala ↗</a>`
+            : `<span class="aud-sala-text">${highlightMatch(item.enlaceSala, query)}</span>`;
+        }
+        metaRowHtml = `${modPillHtml}${enlaceHtml}`;
       }
 
-      const doneBtnHtml = aud.realizada
-        ? `<button type="button" class="btn-restore" data-action="reopen-audiencia" data-aud-id="${escapeHtml(aud.id)}">Restaurar</button>`
+      const doneBtnHtml = item.realizada
+        ? `<button type="button" class="btn-restore" data-action="reopen-audiencia" data-aud-id="${escapeHtml(item.id)}">Restaurar</button>`
         : `
-          <button type="button" class="btn-urgent-done" data-action="done-audiencia" data-aud-id="${escapeHtml(aud.id)}" title="Marcar como realizada">
+          <button type="button" class="btn-urgent-done" data-action="done-audiencia" data-aud-id="${escapeHtml(item.id)}" title="Marcar como ${isVenc ? 'realizado' : 'realizada'}">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <polyline points="20 6 9 17 4 12" />
             </svg>
-            <span>Realizada</span>
+            <span>${isVenc ? 'Realizado' : 'Realizada'}</span>
           </button>
         `;
 
+      const timeDisplayHtml = isVenc
+        ? `<div class="aud-hora is-venc-label">Vence</div>`
+        : `<div class="aud-hora">${escapeHtml(item.hora)} hs</div>`;
+
+      const subtitleText = isVenc ? item.detalle : item.tipoOrganismo;
+
       return `
-        <article class="audiencia-card ${cardStateClass}" data-aud-id="${escapeHtml(aud.id)}">
+        <article class="audiencia-card ${cardStateClass.trim()}" data-aud-id="${escapeHtml(item.id)}">
           <div class="aud-datetime-col">
             ${dayTagHtml}
-            <div class="aud-hora">${escapeHtml(aud.hora)} hs</div>
-            <div class="aud-fecha-sub">${escapeHtml(formatAudienciaDateShort(aud.fecha))}</div>
+            ${timeDisplayHtml}
+            <div class="aud-fecha-sub">${escapeHtml(formatAudienciaDateShort(item.fecha))}</div>
           </div>
 
           <div class="aud-main-col">
-            <h4 class="aud-caratula">${highlightMatch(aud.caratula, query)}</h4>
-            <p class="aud-tipo">${highlightMatch(aud.tipoOrganismo, query)}</p>
+            <div class="aud-type-row">
+              ${typePillHtml}
+              <h4 class="aud-caratula">${highlightMatch(item.caratula, query)}</h4>
+            </div>
+            <p class="aud-tipo">${highlightMatch(subtitleText, query)}</p>
             <div class="aud-meta-row">
-              ${modPillHtml}
-              ${enlaceHtml}
+              ${metaRowHtml}
             </div>
           </div>
 
           <div class="aud-actions-col">
             ${doneBtnHtml}
-            <button type="button" class="icon-btn" data-action="edit-audiencia" data-aud-id="${escapeHtml(aud.id)}" title="Editar audiencia" aria-label="Editar audiencia">
+            <button type="button" class="icon-btn" data-action="edit-audiencia" data-aud-id="${escapeHtml(item.id)}" title="Editar" aria-label="Editar">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M12 20h9" />
                 <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
               </svg>
             </button>
-            <button type="button" class="icon-btn btn-delete" data-action="delete-audiencia" data-aud-id="${escapeHtml(aud.id)}" title="Eliminar audiencia" aria-label="Eliminar audiencia">
+            <button type="button" class="icon-btn btn-delete" data-action="delete-audiencia" data-aud-id="${escapeHtml(item.id)}" title="Eliminar" aria-label="Eliminar">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <polyline points="3 6 5 6 21 6" />
                 <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
@@ -1914,10 +2993,13 @@
     dom.taskAccionInput.required = true;
     dom.taskAccionGroup.classList.remove('hidden');
     dom.taskEstadoGroup.classList.remove('hidden');
+    dom.taskPrioridadGroup.classList.remove('hidden');
     dom.taskSubmitBtn.textContent = 'Crear tarea';
 
     const radio = dom.taskForm.querySelector('input[name="taskEstado"][value="pendiente"]');
     if (radio) radio.checked = true;
+    const prioRadio = dom.taskForm.querySelector('input[name="taskPrioridad"][value="media"]');
+    if (prioRadio) prioRadio.checked = true;
 
     openModal('taskModal');
     setTimeout(() => dom.taskCaratulaInput.focus(), 40);
@@ -1942,12 +3024,17 @@
       dom.taskAccionInput.required = false;
       dom.taskAccionGroup.classList.add('hidden');
       dom.taskEstadoGroup.classList.add('hidden');
+      dom.taskPrioridadGroup.classList.add('hidden');
     } else {
       dom.taskAccionInput.required = true;
       dom.taskAccionGroup.classList.remove('hidden');
       dom.taskEstadoGroup.classList.remove('hidden');
+      dom.taskPrioridadGroup.classList.remove('hidden');
       const radio = dom.taskForm.querySelector(`input[name="taskEstado"][value="${task.estado}"]`);
       if (radio) radio.checked = true;
+      const prio = normalizePrioridad(task.prioridad);
+      const prioRadio = dom.taskForm.querySelector(`input[name="taskPrioridad"][value="${prio}"]`);
+      if (prioRadio) prioRadio.checked = true;
     }
 
     openModal('taskModal');
@@ -1964,6 +3051,8 @@
     const accion = tipo === 'materia' ? dom.taskAccionInput.value.trim() : '';
     const selectedEstado = dom.taskForm.querySelector('input[name="taskEstado"]:checked');
     const estado = selectedEstado ? selectedEstado.value : 'pendiente';
+    const selectedPrioridad = dom.taskForm.querySelector('input[name="taskPrioridad"]:checked');
+    const prioridad = normalizePrioridad(selectedPrioridad ? selectedPrioridad.value : 'media');
 
     if (!caratula) {
       dom.taskCaratulaInput.focus();
@@ -1976,7 +3065,7 @@
 
     try {
       if (id) {
-        await updateTaskFields(id, { caratula, accion, estado });
+        await updateTaskFields(id, { caratula, accion, estado, prioridad });
         showToast('Cambios guardados correctamente.', 'success');
       } else {
         const now = Date.now();
@@ -1987,6 +3076,7 @@
           caratula,
           accion,
           estado,
+          prioridad,
           completada: false,
           createdAt: now,
           updatedAt: now,
@@ -2024,8 +3114,17 @@
     setTimeout(() => dom.audCaratulaInput.focus(), 40);
   }
 
-  function openEditAudienciaModal(audId) {
-    const aud = state.audiencias.find((a) => a.id === audId);
+  function openEditAgendaItemModal(itemId) {
+    const item = state.audiencias.find((a) => a.id === itemId);
+    if (!item) return;
+    if (item.tipo === 'vencimiento') {
+      openEditVencimientoModal(item);
+    } else {
+      openEditAudienciaModal(item);
+    }
+  }
+
+  function openEditAudienciaModal(aud) {
     if (!aud) return;
 
     dom.audIdInput.value = aud.id;
@@ -2061,12 +3160,21 @@
 
     try {
       if (id) {
-        await updateAudienciaFields(id, { fecha, hora, caratula, tipoOrganismo, modalidad, enlaceSala });
+        await updateAudienciaFields(id, {
+          tipo: 'audiencia',
+          fecha,
+          hora,
+          caratula,
+          tipoOrganismo,
+          modalidad,
+          enlaceSala
+        });
         showToast('Audiencia actualizada correctamente.', 'success');
       } else {
         const now = Date.now();
         await persistAudiencia({
           id: generateId('aud'),
+          tipo: 'audiencia',
           fecha,
           hora,
           caratula,
@@ -2081,7 +3189,6 @@
         showToast('Audiencia agendada.', 'success');
       }
 
-      // Movemos el calendario al mes de la audiencia guardada para que quede visible
       const parts = parseDateStr(fecha);
       if (parts) {
         state.calendarYear = parts.y;
@@ -2097,21 +3204,682 @@
     }
   }
 
+  function syncQuickDaysChips() {
+    const val = String(dom.vencDiasInput.value || '').trim();
+    document.querySelectorAll('[data-quick-days]').forEach((chip) => {
+      chip.classList.toggle('is-selected', chip.dataset.quickDays === val);
+    });
+  }
+
+  function recalculateVencimientoDate() {
+    const startStr = dom.vencInicioInput.value;
+    const dias = Math.max(1, parseInt(dom.vencDiasInput.value, 10) || 1);
+    if (!parseDateStr(startStr)) return;
+
+    const calculated = addBusinessDays(startStr, dias);
+    dom.vencFechaFinalInput.value = calculated;
+    dom.vencCalcHint.textContent = `Calculada automáticamente (+${dias} ${dias === 1 ? 'día hábil' : 'días hábiles'}, omitiendo sábados y domingos). Podés ajustarla si hay feriados.`;
+    syncQuickDaysChips();
+  }
+
+  function openNewVencimientoModal() {
+    dom.vencIdInput.value = '';
+    dom.vencimientoModalTitle.textContent = 'Nuevo Vencimiento';
+    dom.vencCaratulaInput.value = '';
+    dom.vencDetalleInput.value = '';
+    dom.vencInicioInput.value = getLocalDateStr();
+    dom.vencDiasInput.value = '5';
+    dom.vencSubmitBtn.textContent = 'Guardar vencimiento';
+
+    recalculateVencimientoDate();
+    openModal('vencimientoModal');
+    setTimeout(() => dom.vencCaratulaInput.focus(), 40);
+  }
+
+  function openEditVencimientoModal(venc) {
+    if (!venc) return;
+
+    dom.vencIdInput.value = venc.id;
+    dom.vencimientoModalTitle.textContent = 'Editar Vencimiento';
+    dom.vencCaratulaInput.value = venc.caratula;
+    dom.vencDetalleInput.value = venc.detalle || venc.tipoOrganismo || '';
+    dom.vencInicioInput.value = venc.fechaInicio || venc.fecha;
+    dom.vencDiasInput.value = String(venc.diasHabiles || 5);
+    dom.vencFechaFinalInput.value = venc.fecha;
+    dom.vencSubmitBtn.textContent = 'Guardar cambios';
+
+    syncQuickDaysChips();
+    const autoDate = addBusinessDays(dom.vencInicioInput.value, dom.vencDiasInput.value);
+    dom.vencCalcHint.textContent = venc.fecha !== autoDate
+      ? `Fecha ajustada manualmente (cálculo automático: ${formatAudienciaDateShort(autoDate)}).`
+      : 'Calculada sumando días hábiles (sin sábados ni domingos). Podés ajustarla si hay feriados.';
+
+    openModal('vencimientoModal');
+    setTimeout(() => dom.vencCaratulaInput.focus(), 40);
+  }
+
+  async function handleVencimientoFormSubmit(event) {
+    event.preventDefault();
+
+    const id = dom.vencIdInput.value.trim();
+    const caratula = dom.vencCaratulaInput.value.trim();
+    const detalle = dom.vencDetalleInput.value.trim();
+    const fechaInicio = dom.vencInicioInput.value.trim();
+    const diasHabiles = Math.max(1, parseInt(dom.vencDiasInput.value, 10) || 1);
+    const fecha = dom.vencFechaFinalInput.value.trim();
+
+    if (!caratula || !detalle || !parseDateStr(fechaInicio) || !parseDateStr(fecha)) return;
+
+    const autoDate = addBusinessDays(fechaInicio, diasHabiles);
+    const fechaAjustadaManual = fecha !== autoDate;
+
+    try {
+      if (id) {
+        await updateAudienciaFields(id, {
+          tipo: 'vencimiento',
+          caratula,
+          detalle,
+          tipoOrganismo: detalle,
+          fechaInicio,
+          diasHabiles,
+          fecha,
+          hora: '',
+          fechaAjustadaManual
+        });
+        showToast('Vencimiento actualizado correctamente.', 'success');
+      } else {
+        const now = Date.now();
+        await persistAudiencia({
+          id: generateId('venc'),
+          tipo: 'vencimiento',
+          caratula,
+          detalle,
+          tipoOrganismo: detalle,
+          fechaInicio,
+          diasHabiles,
+          fecha,
+          hora: '',
+          fechaAjustadaManual,
+          modalidad: 'presencial',
+          enlaceSala: '',
+          realizada: false,
+          createdAt: now,
+          updatedAt: now,
+          completedAt: null
+        });
+        showToast('Vencimiento agendado.', 'success');
+      }
+
+      const parts = parseDateStr(fecha);
+      if (parts) {
+        state.calendarYear = parts.y;
+        state.calendarMonth = parts.m - 1;
+      }
+
+      closeModal('vencimientoModal');
+      if (state.activeView === 'audiencias') {
+        renderAudienciasSection();
+      }
+    } catch (_) {
+      // Ya notificado
+    }
+  }
+
+  /* ==========================================================================
+     MODALES Y ACCIONES DE DEUDAS + RECIBO IMPRIMIBLE
+     ========================================================================== */
+
+  function updateDeudaPreview() {
+    const monto = roundMoney(dom.deudaMontoInput.value);
+    const cant = Math.max(1, Math.min(120, parseInt(dom.deudaCuotasInput.value, 10) || 1));
+    const inicio = dom.deudaInicioInput.value || getLocalDateStr();
+    const per = dom.deudaPeriodicidadInput.value || 'mensual';
+
+    if (monto <= 0) {
+      dom.deudaPreviewBox.textContent = 'Ingresá monto total y cantidad de cuotas para ver el cálculo.';
+      return;
+    }
+
+    const preview = generateCuotas(monto, cant, inicio, per);
+    const first = preview[0];
+    const last = preview[preview.length - 1];
+    if (cant === 1) {
+      dom.deudaPreviewBox.innerHTML = `<strong>1 cuota única</strong> de <strong>${escapeHtml(formatCurrency(first.monto))}</strong> (vto. ${escapeHtml(formatDateSlash(first.fechaVencimiento))}).`;
+    } else if (first.monto !== last.monto) {
+      dom.deudaPreviewBox.innerHTML = `<strong>${cant - 1} cuotas</strong> de <strong>${escapeHtml(formatCurrency(first.monto))}</strong> + última cuota ajustada de <strong>${escapeHtml(formatCurrency(last.monto))}</strong> (total exacto: ${escapeHtml(formatCurrency(monto))} · último vto. ${escapeHtml(formatDateSlash(last.fechaVencimiento))}).`;
+    } else {
+      dom.deudaPreviewBox.innerHTML = `<strong>${cant} cuotas</strong> de <strong>${escapeHtml(formatCurrency(first.monto))}</strong> cada una (${escapeHtml(PERIODICIDAD_LABEL[per] || 'Mensual')} · último vto. ${escapeHtml(formatDateSlash(last.fechaVencimiento))}).`;
+    }
+  }
+
+  function openNewDeudaModal() {
+    dom.deudaIdInput.value = '';
+    dom.deudaModalTitle.textContent = 'Nuevo Plan de Pagos';
+    dom.deudaClienteInput.value = '';
+    dom.deudaConceptoInput.value = 'Honorarios';
+    dom.deudaMontoInput.value = '';
+    dom.deudaCuotasInput.value = '3';
+    dom.deudaInicioInput.value = getLocalDateStr();
+    dom.deudaPeriodicidadInput.value = 'mensual';
+    dom.deudaPlanSetupFields.classList.remove('hidden');
+    dom.deudaMontoInput.required = true;
+    dom.deudaCuotasInput.required = true;
+    dom.deudaInicioInput.required = true;
+    dom.deudaSubmitBtn.textContent = 'Crear plan de pagos';
+
+    updateDeudaPreview();
+    openModal('deudaModal');
+    setTimeout(() => dom.deudaClienteInput.focus(), 40);
+  }
+
+  function openEditDeudaModal(deudaId) {
+    const plan = state.deudas.find((d) => d.id === deudaId);
+    if (!plan) return;
+
+    dom.deudaIdInput.value = plan.id;
+    dom.deudaModalTitle.textContent = 'Editar Plan de Pagos';
+    dom.deudaClienteInput.value = plan.cliente;
+    dom.deudaConceptoInput.value = plan.concepto;
+    dom.deudaPlanSetupFields.classList.add('hidden');
+    dom.deudaMontoInput.required = false;
+    dom.deudaCuotasInput.required = false;
+    dom.deudaInicioInput.required = false;
+    dom.deudaSubmitBtn.textContent = 'Guardar cambios';
+
+    openModal('deudaModal');
+    setTimeout(() => dom.deudaClienteInput.focus(), 40);
+  }
+
+  async function handleDeudaFormSubmit(event) {
+    event.preventDefault();
+
+    const id = dom.deudaIdInput.value.trim();
+    const cliente = dom.deudaClienteInput.value.trim();
+    const concepto = dom.deudaConceptoInput.value.trim();
+    if (!cliente || !concepto) return;
+
+    try {
+      if (id) {
+        await updateDeudaFields(id, { cliente, concepto });
+        showToast('Plan actualizado correctamente.', 'success');
+      } else {
+        const montoTotal = roundMoney(dom.deudaMontoInput.value);
+        const cantidadCuotas = Math.max(1, Math.min(120, parseInt(dom.deudaCuotasInput.value, 10) || 1));
+        const fechaInicio = dom.deudaInicioInput.value.trim() || getLocalDateStr();
+        const periodicidad = dom.deudaPeriodicidadInput.value || 'mensual';
+        if (montoTotal <= 0) {
+          dom.deudaMontoInput.focus();
+          return;
+        }
+
+        const cuotas = generateCuotas(montoTotal, cantidadCuotas, fechaInicio, periodicidad);
+        const now = Date.now();
+        await persistDeuda({
+          id: generateId('deuda'),
+          cliente,
+          concepto,
+          montoTotal,
+          cantidadCuotas: cuotas.length,
+          fechaInicio,
+          periodicidad,
+          cuotas,
+          createdAt: now,
+          updatedAt: now
+        });
+        showToast(`Plan de pagos creado (${cuotas.length} ${cuotas.length === 1 ? 'cuota' : 'cuotas'}).`, 'success');
+      }
+      closeModal('deudaModal');
+    } catch (_) {
+      // Ya notificado
+    }
+  }
+
+  async function handleDeleteDeuda(deudaId) {
+    const plan = state.deudas.find((d) => d.id === deudaId);
+    if (!plan) return;
+
+    const confirmed = window.confirm(
+      `¿Eliminar el plan de pagos de "${plan.cliente}" (${plan.concepto})?\n\nEsta acción no se puede deshacer.`
+    );
+    if (!confirmed) return;
+
+    try {
+      await deleteDeudaPermanently(deudaId);
+      showToast('Plan de pagos eliminado.', 'warning');
+    } catch (_) {
+      // Ya notificado
+    }
+  }
+
+  function openPagoModal(deudaId, cuotaNum) {
+    const plan = state.deudas.find((d) => d.id === deudaId);
+    if (!plan) return;
+    const cuota = plan.cuotas.find((c) => c.numero === Number(cuotaNum));
+    if (!cuota) return;
+
+    const remaining = Math.max(0, roundMoney(cuota.monto - cuota.montoPagado));
+    dom.pagoDeudaIdInput.value = plan.id;
+    dom.pagoCuotaNumInput.value = String(cuota.numero);
+    dom.pagoModalSubtitle.textContent = `${plan.cliente} · ${plan.concepto}`;
+    dom.pagoModalTitle.textContent = cuota.montoPagado > 0
+      ? `Completar pago — Cuota ${cuota.numero}`
+      : `Registrar cobro — Cuota ${cuota.numero}`;
+
+    dom.pagoSummaryBox.innerHTML = cuota.montoPagado > 0
+      ? `Monto de cuota: <strong>${escapeHtml(formatCurrency(cuota.monto))}</strong> · Ya abonado: <strong>${escapeHtml(formatCurrency(cuota.montoPagado))}</strong> · Saldo de cuota: <strong>${escapeHtml(formatCurrency(remaining))}</strong>`
+      : `Monto total de la cuota: <strong>${escapeHtml(formatCurrency(cuota.monto))}</strong> (vto. ${escapeHtml(formatDateSlash(cuota.fechaVencimiento))}). Podés ingresar un importe menor para registrar un <strong>pago parcial</strong>.`;
+
+    dom.pagoMontoInput.value = remaining > 0 ? String(remaining) : String(cuota.monto);
+    dom.pagoMontoInput.max = String(remaining > 0 ? remaining : cuota.monto);
+    dom.pagoFechaInput.value = getLocalDateStr();
+    dom.pagoMedioInput.value = cuota.medioPago || '';
+    dom.pagoNotaInput.value = cuota.nota || '';
+
+    document.querySelectorAll('[data-quick-medio]').forEach((chip) => {
+      chip.classList.toggle('is-selected', chip.dataset.quickMedio === dom.pagoMedioInput.value);
+    });
+
+    openModal('pagoModal');
+    setTimeout(() => dom.pagoMontoInput.focus(), 40);
+  }
+
+  async function handlePagoFormSubmit(event) {
+    event.preventDefault();
+
+    const deudaId = dom.pagoDeudaIdInput.value.trim();
+    const cuotaNum = Number(dom.pagoCuotaNumInput.value);
+    const plan = state.deudas.find((d) => d.id === deudaId);
+    if (!plan) return;
+
+    const importe = roundMoney(dom.pagoMontoInput.value);
+    const fechaPago = dom.pagoFechaInput.value.trim() || getLocalDateStr();
+    const medioPago = dom.pagoMedioInput.value.trim();
+    const nota = dom.pagoNotaInput.value.trim();
+    if (importe <= 0) return;
+
+    const updatedCuotas = plan.cuotas.map((c) => {
+      if (c.numero !== cuotaNum) return c;
+      const nuevoPagado = Math.min(c.monto, roundMoney(c.montoPagado + importe));
+      const pagada = nuevoPagado >= c.monto - 0.005;
+      const numeroRecibo = c.numeroRecibo || generateReceiptNumber(plan, c.numero);
+      return {
+        ...c,
+        montoPagado: pagada ? c.monto : nuevoPagado,
+        pagada,
+        fechaPago,
+        medioPago,
+        nota,
+        numeroRecibo
+      };
+    });
+
+    const target = updatedCuotas.find((c) => c.numero === cuotaNum);
+    try {
+      await updateDeudaFields(deudaId, { cuotas: updatedCuotas });
+      closeModal('pagoModal');
+      if (target && target.pagada) {
+        showToast(`Cuota ${cuotaNum} marcada como pagada.`, 'success');
+      } else {
+        showToast(`Pago parcial de ${formatCurrency(importe)} registrado en Cuota ${cuotaNum}.`, 'info');
+      }
+    } catch (_) {
+      // Ya notificado
+    }
+  }
+
+  async function handleToggleCuotaCheckbox(deudaId, cuotaNum) {
+    const plan = state.deudas.find((d) => d.id === deudaId);
+    if (!plan) return;
+    const cuota = plan.cuotas.find((c) => c.numero === Number(cuotaNum));
+    if (!cuota) return;
+
+    if (!cuota.pagada) {
+      openPagoModal(deudaId, cuotaNum);
+      return;
+    }
+
+    const confirmed = window.confirm(
+      `¿Desmarcar la Cuota ${cuota.numero} de "${plan.cliente}" como pagada?\n\nSe quitará el registro de cobro de esta cuota.`
+    );
+    if (!confirmed) return;
+
+    const updatedCuotas = plan.cuotas.map((c) => (
+      c.numero === cuota.numero
+        ? { ...c, montoPagado: 0, pagada: false, fechaPago: null, medioPago: '', nota: '' }
+        : c
+    ));
+
+    try {
+      await updateDeudaFields(deudaId, { cuotas: updatedCuotas });
+      showToast(`Cuota ${cuota.numero} restaurada a pendiente.`, 'info');
+    } catch (_) {
+      // Ya notificado
+    }
+  }
+
+  function openCuotaEditModal(deudaId, cuotaNum) {
+    const plan = state.deudas.find((d) => d.id === deudaId);
+    if (!plan) return;
+    const cuota = plan.cuotas.find((c) => c.numero === Number(cuotaNum));
+    if (!cuota) return;
+
+    dom.cuotaEditDeudaIdInput.value = plan.id;
+    dom.cuotaEditNumInput.value = String(cuota.numero);
+    dom.cuotaEditSubtitle.textContent = `${plan.cliente} · ${plan.concepto}`;
+    dom.cuotaEditModalTitle.textContent = `Editar Cuota ${cuota.numero}`;
+    dom.cuotaEditMontoInput.value = String(cuota.monto);
+    dom.cuotaEditFechaInput.value = cuota.fechaVencimiento;
+
+    openModal('cuotaEditModal');
+    setTimeout(() => dom.cuotaEditMontoInput.focus(), 40);
+  }
+
+  async function handleCuotaEditSubmit(event) {
+    event.preventDefault();
+
+    const deudaId = dom.cuotaEditDeudaIdInput.value.trim();
+    const cuotaNum = Number(dom.cuotaEditNumInput.value);
+    const plan = state.deudas.find((d) => d.id === deudaId);
+    if (!plan) return;
+
+    const nuevoMonto = roundMoney(dom.cuotaEditMontoInput.value);
+    const nuevaFecha = dom.cuotaEditFechaInput.value.trim();
+    if (nuevoMonto <= 0 || !parseDateStr(nuevaFecha)) return;
+
+    const updatedCuotas = plan.cuotas.map((c) => {
+      if (c.numero !== cuotaNum) return c;
+      const montoPagado = Math.min(c.montoPagado, nuevoMonto);
+      const pagada = montoPagado >= nuevoMonto - 0.005;
+      return {
+        ...c,
+        monto: nuevoMonto,
+        fechaVencimiento: nuevaFecha,
+        montoPagado,
+        pagada
+      };
+    });
+
+    const nuevoTotal = roundMoney(updatedCuotas.reduce((acc, c) => acc + c.monto, 0));
+
+    try {
+      await updateDeudaFields(deudaId, { cuotas: updatedCuotas, montoTotal: nuevoTotal });
+      closeModal('cuotaEditModal');
+      showToast(`Cuota ${cuotaNum} actualizada.`, 'success');
+    } catch (_) {
+      // Ya notificado
+    }
+  }
+
+  function renderPrintableDocument() {
+    const ctx = state.printContext;
+    if (!ctx) return;
+
+    const plan = state.deudas.find((d) => d.id === ctx.deudaId);
+    if (!plan) return;
+    const metrics = computeDeudaMetrics(plan);
+    const todayFormatted = formatDateSlash(getLocalDateStr());
+
+    if (ctx.type === 'recibo') {
+      const cuota = plan.cuotas.find((c) => c.numero === ctx.cuotaNum);
+      if (!cuota) return;
+
+      const reciboNum = dom.printReciboNumInput.value.trim() || cuota.numeroRecibo || generateReceiptNumber(plan, cuota.numero);
+      const fechaEmision = cuota.fechaPago ? formatDateSlash(cuota.fechaPago) : todayFormatted;
+      const cuotaDesc = cuota.pagada
+        ? `Cuota ${cuota.numero} de ${metrics.totalCuotas}`
+        : `Cuota ${cuota.numero} de ${metrics.totalCuotas} (Pago parcial)`;
+      const medioTexto = [cuota.medioPago || 'No especificado', cuota.nota].filter(Boolean).join(' — ');
+
+      dom.printableDocument.innerHTML = `
+        <header class="sheet-header">
+          <div class="sheet-studio-line">${escapeHtml(STUDIO_PRINT_HEADER)}</div>
+          <div class="sheet-doc-bar">
+            <h1 class="sheet-doc-title">Recibo de Pago</h1>
+            <div class="sheet-doc-meta">
+              <span>N° <strong>${escapeHtml(reciboNum)}</strong></span>
+              <span>Fecha: <strong>${escapeHtml(fechaEmision)}</strong></span>
+            </div>
+          </div>
+        </header>
+
+        <section class="sheet-grid">
+          <div class="sheet-field is-full">
+            <span class="sheet-field-label">Cliente / Carátula</span>
+            <span class="sheet-field-value">${escapeHtml(plan.cliente)}</span>
+          </div>
+          <div class="sheet-field">
+            <span class="sheet-field-label">Concepto</span>
+            <span class="sheet-field-value">${escapeHtml(plan.concepto)}</span>
+          </div>
+          <div class="sheet-field">
+            <span class="sheet-field-label">Cuota</span>
+            <span class="sheet-field-value">${escapeHtml(cuotaDesc)}</span>
+          </div>
+          <div class="sheet-field is-full">
+            <span class="sheet-field-label">Medio de pago / Observaciones</span>
+            <span class="sheet-field-value">${escapeHtml(medioTexto)}</span>
+          </div>
+        </section>
+
+        <div class="sheet-amount-box">
+          <span class="sheet-amount-label">Importe abonado</span>
+          <span class="sheet-amount-value">${escapeHtml(formatCurrency(cuota.montoPagado))}</span>
+        </div>
+
+        <div class="sheet-balance-bar">
+          <span>Saldo restante del plan (${metrics.pagadasCount}/${metrics.totalCuotas} cuotas saldadas):</span>
+          <strong>${escapeHtml(formatCurrency(metrics.saldo))}</strong>
+        </div>
+
+        <footer class="sheet-signatures">
+          <div class="sheet-sign-line">Firma</div>
+          <div class="sheet-sign-line">Aclaración</div>
+        </footer>
+      `;
+      return;
+    }
+
+    // Resumen / Estado de cuenta del plan completo
+    const rowsHtml = plan.cuotas.map((c) => {
+      const estado = c.pagada ? 'Pagada' : (c.montoPagado > 0 ? 'Parcial' : 'Pendiente');
+      return `
+        <tr>
+          <td>Cuota ${c.numero}</td>
+          <td>${escapeHtml(formatDateSlash(c.fechaVencimiento))}</td>
+          <td>${escapeHtml(formatCurrency(c.monto))}</td>
+          <td>${escapeHtml(formatCurrency(c.montoPagado))}</td>
+          <td>${estado}</td>
+          <td>${c.fechaPago ? escapeHtml(formatDateSlash(c.fechaPago)) : '—'}</td>
+          <td>${c.medioPago ? escapeHtml(c.medioPago) : '—'}</td>
+        </tr>
+      `;
+    }).join('');
+
+    dom.printableDocument.innerHTML = `
+      <header class="sheet-header">
+        <div class="sheet-studio-line">${escapeHtml(STUDIO_PRINT_HEADER)}</div>
+        <div class="sheet-doc-bar">
+          <h1 class="sheet-doc-title">Resumen / Estado de Cuenta</h1>
+          <div class="sheet-doc-meta">
+            <span>Emitido: <strong>${escapeHtml(todayFormatted)}</strong></span>
+          </div>
+        </div>
+      </header>
+
+      <section class="sheet-grid">
+        <div class="sheet-field is-full">
+          <span class="sheet-field-label">Cliente / Carátula</span>
+          <span class="sheet-field-value">${escapeHtml(plan.cliente)}</span>
+        </div>
+        <div class="sheet-field">
+          <span class="sheet-field-label">Concepto</span>
+          <span class="sheet-field-value">${escapeHtml(plan.concepto)}</span>
+        </div>
+        <div class="sheet-field">
+          <span class="sheet-field-label">Plan y Progreso</span>
+          <span class="sheet-field-value">${escapeHtml(PERIODICIDAD_LABEL[plan.periodicidad] || 'Mensual')} · ${metrics.pagadasCount}/${metrics.totalCuotas} cuotas saldadas</span>
+        </div>
+      </section>
+
+      <div class="sheet-balance-bar" style="margin-bottom: 14px;">
+        <span>Total pactado: <strong>${escapeHtml(formatCurrency(metrics.total))}</strong></span>
+        <span>Cobrado: <strong>${escapeHtml(formatCurrency(metrics.cobrado))}</strong></span>
+        <span>Saldo pendiente: <strong>${escapeHtml(formatCurrency(metrics.saldo))}</strong></span>
+      </div>
+
+      <table class="sheet-table">
+        <thead>
+          <tr>
+            <th>Cuota</th>
+            <th>Vencimiento</th>
+            <th>Importe</th>
+            <th>Abonado</th>
+            <th>Estado</th>
+            <th>Fecha pago</th>
+            <th>Medio</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rowsHtml}
+        </tbody>
+      </table>
+
+      <footer class="sheet-signatures">
+        <div class="sheet-sign-line">Firma</div>
+        <div class="sheet-sign-line">Aclaración</div>
+      </footer>
+    `;
+  }
+
+  function openReceiptPreview(deudaId, cuotaNum) {
+    const plan = state.deudas.find((d) => d.id === deudaId);
+    if (!plan) return;
+    const cuota = plan.cuotas.find((c) => c.numero === Number(cuotaNum));
+    if (!cuota) return;
+
+    state.printContext = { type: 'recibo', deudaId: plan.id, cuotaNum: cuota.numero };
+    dom.printModalTitle.textContent = `Recibo — Cuota ${cuota.numero}`;
+    dom.printReciboNumInput.closest('.print-num-group').classList.remove('hidden');
+    dom.printReciboNumInput.value = cuota.numeroRecibo || generateReceiptNumber(plan, cuota.numero);
+
+    renderPrintableDocument();
+    openModal('printModal');
+  }
+
+  function openStatementPreview(deudaId) {
+    const plan = state.deudas.find((d) => d.id === deudaId);
+    if (!plan) return;
+
+    state.printContext = { type: 'resumen', deudaId: plan.id };
+    dom.printModalTitle.textContent = 'Resumen / Estado de Cuenta';
+    dom.printReciboNumInput.closest('.print-num-group').classList.add('hidden');
+
+    renderPrintableDocument();
+    openModal('printModal');
+  }
+
+  async function saveEditedReceiptNumberIfNeeded() {
+    const ctx = state.printContext;
+    if (!ctx || ctx.type !== 'recibo') return;
+    const plan = state.deudas.find((d) => d.id === ctx.deudaId);
+    if (!plan) return;
+    const num = dom.printReciboNumInput.value.trim();
+    if (!num) return;
+    const cuota = plan.cuotas.find((c) => c.numero === ctx.cuotaNum);
+    if (!cuota || cuota.numeroRecibo === num) return;
+
+    const updatedCuotas = plan.cuotas.map((c) => (
+      c.numero === ctx.cuotaNum ? { ...c, numeroRecibo: num } : c
+    ));
+    try {
+      await updateDeudaFields(plan.id, { cuotas: updatedCuotas });
+    } catch (_) {
+      // No bloqueamos la impresión
+    }
+  }
+
   /* ==========================================================================
      EVENTOS Y ATAJOS
      ========================================================================== */
 
   function bindEvents() {
-    // Navegación Tareas <-> Audiencias
-    dom.toggleAudienciasBtn.addEventListener('click', () => {
-      setActiveView(state.activeView === 'audiencias' ? 'tareas' : 'audiencias');
+    // Navegación del Menú Lateral Izquierdo
+    document.querySelectorAll('[data-nav-view]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        setActiveView(btn.dataset.navView);
+      });
     });
 
-    dom.backToTasksBtn.addEventListener('click', () => {
-      setActiveView('tareas');
+    dom.sidebarCollapseBtn.addEventListener('click', () => {
+      state.sidebarCollapsed = !state.sidebarCollapsed;
+      applySidebarState();
+      try {
+        localStorage.setItem(SIDEBAR_COLLAPSED_KEY, state.sidebarCollapsed ? '1' : '0');
+      } catch (_) {
+        // Ignorar
+      }
     });
 
-    // Calendario mensual de Audiencias
+    dom.mobileMenuBtn.addEventListener('click', openMobileSidebar);
+    dom.sidebarBackdrop.addEventListener('click', closeMobileSidebar);
+
+    dom.goToAudienciasBannerBtn.addEventListener('click', () => {
+      setActiveView('audiencias');
+    });
+
+    // Módulo Deudas: filtros, creación, cobros, edición y recibo imprimible
+    document.querySelectorAll('[data-deuda-filter]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.deudasFilter = btn.dataset.deudaFilter;
+        renderDeudasSection();
+      });
+    });
+
+    dom.newDeudaBtn.addEventListener('click', openNewDeudaModal);
+
+    dom.deudasList.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-action]');
+      if (!btn) return;
+      const { action, deudaId, cuotaNum } = btn.dataset;
+      if (action === 'new-deuda') openNewDeudaModal();
+      if (action === 'edit-deuda') openEditDeudaModal(deudaId);
+      if (action === 'delete-deuda') handleDeleteDeuda(deudaId);
+      if (action === 'toggle-cuota') handleToggleCuotaCheckbox(deudaId, cuotaNum);
+      if (action === 'open-pago') openPagoModal(deudaId, cuotaNum);
+      if (action === 'edit-cuota') openCuotaEditModal(deudaId, cuotaNum);
+      if (action === 'print-recibo') openReceiptPreview(deudaId, cuotaNum);
+      if (action === 'print-resumen') openStatementPreview(deudaId);
+    });
+
+    dom.deudaMontoInput.addEventListener('input', updateDeudaPreview);
+    dom.deudaCuotasInput.addEventListener('input', updateDeudaPreview);
+    dom.deudaInicioInput.addEventListener('change', updateDeudaPreview);
+    dom.deudaPeriodicidadInput.addEventListener('change', updateDeudaPreview);
+    dom.deudaForm.addEventListener('submit', handleDeudaFormSubmit);
+
+    document.querySelectorAll('[data-quick-medio]').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        dom.pagoMedioInput.value = chip.dataset.quickMedio;
+        document.querySelectorAll('[data-quick-medio]').forEach((c) => {
+          c.classList.toggle('is-selected', c === chip);
+        });
+      });
+    });
+
+    dom.pagoForm.addEventListener('submit', handlePagoFormSubmit);
+    dom.cuotaEditForm.addEventListener('submit', handleCuotaEditSubmit);
+
+    dom.printReciboNumInput.addEventListener('input', renderPrintableDocument);
+    dom.printReciboNumInput.addEventListener('blur', saveEditedReceiptNumberIfNeeded);
+    dom.printNowBtn.addEventListener('click', async () => {
+      await saveEditedReceiptNumberIfNeeded();
+      window.print();
+    });
+
+    // Notificaciones del navegador
+    dom.enableNotifBtn.addEventListener('click', handleEnableNotificationsClick);
+
+    // Calendario mensual de Audiencias y Vencimientos
     dom.calendarPrevBtn.addEventListener('click', () => {
       if (state.calendarMonth === 0) {
         state.calendarMonth = 11;
@@ -2167,7 +3935,14 @@
       renderAudienciasSection();
     });
 
-    // Filtros y acciones en Panel de Audiencias
+    // Filtros y acciones en Panel de Audiencias y Vencimientos
+    document.querySelectorAll('[data-aud-type]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.audienciasTypeFilter = btn.dataset.audType;
+        renderAudienciasList();
+      });
+    });
+
     document.querySelectorAll('[data-aud-filter]').forEach((btn) => {
       btn.addEventListener('click', () => {
         state.audienciasFilter = btn.dataset.audFilter;
@@ -2176,15 +3951,17 @@
     });
 
     dom.newAudienciaPanelBtn.addEventListener('click', openNewAudienciaModal);
+    dom.newVencimientoBtn.addEventListener('click', openNewVencimientoModal);
 
     dom.audienciasList.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-action]');
       if (!btn) return;
       const { action, audId } = btn.dataset;
       if (action === 'new-audiencia') openNewAudienciaModal();
+      if (action === 'new-vencimiento') openNewVencimientoModal();
       if (action === 'done-audiencia') toggleAudienciaRealizada(audId, true);
       if (action === 'reopen-audiencia') toggleAudienciaRealizada(audId, false);
-      if (action === 'edit-audiencia') openEditAudienciaModal(audId);
+      if (action === 'edit-audiencia') openEditAgendaItemModal(audId);
       if (action === 'delete-audiencia') handleDeleteAudiencia(audId);
     });
 
@@ -2193,6 +3970,28 @@
     dom.audienciaForm.querySelectorAll('input[name="audModalidad"]').forEach((radio) => {
       radio.addEventListener('change', updateAudienciaModalidadField);
     });
+
+    // Modal de Vencimientos: cálculo automático de días hábiles + edición manual
+    dom.vencInicioInput.addEventListener('change', recalculateVencimientoDate);
+    dom.vencDiasInput.addEventListener('input', recalculateVencimientoDate);
+
+    document.querySelectorAll('[data-quick-days]').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        dom.vencDiasInput.value = chip.dataset.quickDays;
+        recalculateVencimientoDate();
+      });
+    });
+
+    dom.vencFechaFinalInput.addEventListener('change', () => {
+      const autoDate = addBusinessDays(dom.vencInicioInput.value, dom.vencDiasInput.value);
+      if (dom.vencFechaFinalInput.value && dom.vencFechaFinalInput.value !== autoDate) {
+        dom.vencCalcHint.textContent = `Fecha ajustada manualmente (cálculo automático: ${formatAudienciaDateShort(autoDate)}).`;
+      } else {
+        dom.vencCalcHint.textContent = 'Calculada sumando días hábiles (sin sábados ni domingos). Podés ajustarla si hay feriados.';
+      }
+    });
+
+    dom.vencimientoForm.addEventListener('submit', handleVencimientoFormSubmit);
     // Buscador instantáneo
     dom.searchInput.addEventListener('input', (e) => {
       state.searchQuery = e.target.value;
@@ -2365,6 +4164,8 @@
      INICIO
      ========================================================================== */
 
+  applySidebarState();
+  updateNotificationButtonUI();
   bindEvents();
   initStorage();
 })();
