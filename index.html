@@ -367,19 +367,40 @@
           </div>
         </div>
 
-        <div id="deudasGlobalStats" class="deudas-kpi-strip">
-          <div class="kpi-tile">
-            <span class="kpi-label">Total pactado</span>
-            <strong id="deudasKpiTotal" class="kpi-value">$ 0</strong>
+        <div class="deudas-toolbar">
+          <div class="search-box search-box-sm deudas-quick-search">
+            <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="8" />
+              <path d="m21 21-4.3-4.3" />
+            </svg>
+            <input
+              type="text"
+              id="deudasQuickSearchInput"
+              placeholder="Filtrar rápido por cliente, carátula o concepto..."
+              autocomplete="off"
+              aria-label="Filtrar planes de pago por cliente o carátula"
+            />
+            <button type="button" id="clearDeudasSearchBtn" class="search-clear hidden" aria-label="Limpiar filtro" title="Limpiar filtro">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M18 6 6 18" />
+                <path d="m6 6 12 12" />
+              </svg>
+            </button>
           </div>
-          <div class="kpi-tile kpi-cobrado">
-            <span class="kpi-label">Total cobrado</span>
-            <strong id="deudasKpiCobrado" class="kpi-value">$ 0</strong>
+
+          <div class="deudas-accordion-controls">
+            <button type="button" id="expandAllDeudasBtn" class="btn btn-secondary btn-xs">Expandir todo</button>
+            <button type="button" id="collapseAllDeudasBtn" class="btn btn-secondary btn-xs">Colapsar todo</button>
           </div>
-          <div class="kpi-tile kpi-pendiente">
-            <span class="kpi-label">Saldo pendiente</span>
-            <strong id="deudasKpiSaldo" class="kpi-value">$ 0</strong>
-          </div>
+        </div>
+
+        <div id="deudasGlobalSummaryBar" class="deudas-global-summary hidden">
+          <span class="global-summary-label" id="deudasGlobalLabel">Resumen general:</span>
+          <span class="global-summary-item">Pactado <strong id="deudasKpiTotal">$ 0,00</strong></span>
+          <span class="counter-sep">·</span>
+          <span class="global-summary-item is-cobrado">Cobrado <strong id="deudasKpiCobrado">$ 0,00</strong></span>
+          <span class="counter-sep">·</span>
+          <span class="global-summary-item is-saldo">Saldo <strong id="deudasKpiSaldo">$ 0,00</strong></span>
         </div>
 
         <div id="deudasList" class="deudas-list" aria-live="polite">
@@ -869,6 +890,7 @@
       <form id="pagoForm" class="modal-body">
         <input type="hidden" id="pagoDeudaIdInput" />
         <input type="hidden" id="pagoCuotaNumInput" />
+        <input type="hidden" id="pagoModeInput" value="add" />
 
         <div id="pagoSummaryBox" class="pago-summary-box"></div>
 
@@ -882,6 +904,8 @@
             <input type="date" id="pagoFechaInput" required />
           </div>
         </div>
+
+        <div id="pagoExcedentePreview" class="pago-excedente-box hidden"></div>
 
         <div class="form-group">
           <label for="pagoMedioInput">Medio de pago (opcional)</label>

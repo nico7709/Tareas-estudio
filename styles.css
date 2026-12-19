@@ -2937,57 +2937,62 @@ mark.search-hl {
   flex-wrap: wrap;
 }
 
-.deudas-kpi-strip {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.kpi-tile {
-  padding: 14px 18px;
-  border-radius: var(--radius-md);
-  background: rgba(15, 23, 42, 0.84);
-  border: 1px solid var(--border-subtle);
+.deudas-toolbar {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
 }
 
-.kpi-label {
-  font-size: 11.5px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+.deudas-quick-search {
+  flex: 1;
+  min-width: 240px;
+  max-width: 440px;
+}
+
+.deudas-accordion-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.deudas-global-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 7px 14px;
+  border-radius: 9px;
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px dashed rgba(148, 163, 184, 0.16);
+  font-size: 12px;
   color: var(--text-dim);
-}
-
-.kpi-value {
-  font-size: 20px;
-  font-weight: 700;
-  color: var(--text-primary);
   font-variant-numeric: tabular-nums;
 }
 
-.kpi-tile.kpi-cobrado {
-  border-color: rgba(16, 185, 129, 0.24);
+.global-summary-label {
+  font-weight: 600;
+  color: var(--text-muted);
 }
 
-.kpi-tile.kpi-cobrado .kpi-value {
+.global-summary-item strong {
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.global-summary-item.is-cobrado strong {
   color: #6ee7b7;
 }
 
-.kpi-tile.kpi-pendiente {
-  border-color: rgba(245, 158, 11, 0.26);
-}
-
-.kpi-tile.kpi-pendiente .kpi-value {
+.global-summary-item.is-saldo strong {
   color: #fcd34d;
 }
 
 .deudas-list {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 10px;
 }
 
 .deuda-card {
@@ -2996,33 +3001,79 @@ mark.search-hl {
   border-radius: var(--radius-lg);
   overflow: hidden;
   box-shadow: var(--shadow-sm);
+  transition: border-color var(--transition);
+}
+
+.deuda-card:hover {
+  border-color: var(--border-default);
 }
 
 .deuda-card.is-completed {
-  border-color: rgba(16, 185, 129, 0.28);
+  border-color: rgba(16, 185, 129, 0.26);
 }
 
-.deuda-card-header {
-  padding: 16px 20px;
-  background: rgba(19, 30, 54, 0.58);
-  border-bottom: 1px solid var(--border-subtle);
+.deuda-accordion-trigger {
+  width: 100%;
+  border: none;
+  background: rgba(19, 30, 54, 0.56);
+  padding: 14px 18px;
   display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.deuda-card-top {
-  display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: 14px;
-  flex-wrap: wrap;
+  gap: 16px;
+  cursor: pointer;
+  text-align: left;
+  transition: background var(--transition);
+}
+
+.deuda-accordion-trigger:hover {
+  background: rgba(26, 40, 70, 0.78);
+}
+
+.deuda-accordion-trigger:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.deuda-card.is-expanded .deuda-accordion-trigger {
+  border-bottom: 1px solid var(--border-subtle);
+  background: rgba(22, 34, 59, 0.82);
+}
+
+.deuda-trigger-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1;
+}
+
+.deuda-chevron {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: rgba(148, 163, 184, 0.1);
+  color: var(--text-muted);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  transition: transform 180ms ease, background var(--transition), color var(--transition);
+}
+
+.deuda-chevron svg {
+  width: 15px;
+  height: 15px;
+}
+
+.deuda-card.is-expanded .deuda-chevron {
+  transform: rotate(180deg);
+  background: rgba(59, 130, 246, 0.2);
+  color: #93c5fd;
 }
 
 .deuda-title-wrap {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
   min-width: 0;
 }
 
@@ -3035,7 +3086,7 @@ mark.search-hl {
 
 .deuda-title-row h3 {
   margin: 0;
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 700;
   color: var(--text-primary);
 }
@@ -3050,8 +3101,18 @@ mark.search-hl {
   color: #93c5fd;
 }
 
+.deuda-progress-pill {
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.12);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
 .deuda-status-pill {
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.04em;
@@ -3071,6 +3132,13 @@ mark.search-hl {
   color: #6ee7b7;
 }
 
+.deuda-trigger-totals {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  flex-shrink: 0;
+}
+
 .deuda-meta-sub {
   font-size: 12px;
   color: var(--text-dim);
@@ -3083,30 +3151,47 @@ mark.search-hl {
   flex-wrap: wrap;
 }
 
-.deuda-metrics-bar {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(120px, auto)) minmax(180px, 1fr);
-  gap: 16px;
+.deuda-accordion-body {
+  display: flex;
+  flex-direction: column;
+}
+
+.deuda-expanded-bar {
+  padding: 12px 18px;
+  background: rgba(11, 18, 34, 0.48);
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
   align-items: center;
-  padding-top: 10px;
-  border-top: 1px solid rgba(148, 163, 184, 0.1);
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.deuda-expanded-left {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  flex: 1;
+  min-width: 240px;
 }
 
 .deuda-metric {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  align-items: flex-end;
+  gap: 1px;
 }
 
 .deuda-metric span {
-  font-size: 11px;
+  font-size: 10.5px;
   color: var(--text-dim);
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
 
 .deuda-metric strong {
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 700;
   color: var(--text-primary);
   font-variant-numeric: tabular-nums;
@@ -3127,7 +3212,10 @@ mark.search-hl {
 .deuda-progress-col {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
+  min-width: 170px;
+  max-width: 240px;
+  flex: 1;
 }
 
 .deuda-progress-labels {
@@ -3360,6 +3448,52 @@ mark.search-hl {
   font-size: 12.5px;
   color: #bfdbfe;
   line-height: 1.5;
+}
+
+.pago-excedente-box {
+  padding: 10px 13px;
+  border-radius: var(--radius-sm);
+  background: rgba(16, 185, 129, 0.1);
+  border: 1px solid rgba(16, 185, 129, 0.34);
+  font-size: 12.5px;
+  color: #a7f3d0;
+  line-height: 1.45;
+}
+
+.cuota-overpaid-tag {
+  font-size: 11.5px;
+  color: #6ee7b7;
+  font-weight: 600;
+}
+
+.cuota-imputacion-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #93c5fd;
+  background: rgba(59, 130, 246, 0.12);
+  border: 1px solid rgba(96, 165, 250, 0.26);
+  padding: 2px 8px;
+  border-radius: 6px;
+}
+
+.btn-edit-pago-inline {
+  padding: 5px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(148, 163, 184, 0.08);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all var(--transition);
+}
+
+.btn-edit-pago-inline:hover {
+  background: rgba(148, 163, 184, 0.18);
+  color: var(--text-primary);
 }
 
 /* ==========================================================================
@@ -3734,8 +3868,20 @@ mark.search-hl {
     position: static;
   }
 
-  .deuda-metrics-bar {
-    grid-template-columns: repeat(2, 1fr);
+  .deuda-accordion-trigger {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .deuda-trigger-totals {
+    width: 100%;
+    justify-content: space-between;
+    padding-top: 8px;
+    border-top: 1px solid rgba(148, 163, 184, 0.1);
+  }
+
+  .deuda-metric {
+    align-items: flex-start;
   }
 
   .cuota-row {
@@ -3757,7 +3903,6 @@ mark.search-hl {
   .backup-grid,
   .state-selector,
   .form-row-2,
-  .deudas-kpi-strip,
   .sheet-grid,
   .sheet-signatures {
     grid-template-columns: 1fr;

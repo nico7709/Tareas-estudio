@@ -75,6 +75,8 @@
     audienciasFilter: 'proximas', // 'proximas' | 'realizadas'
     audienciasTypeFilter: 'todos', // 'todos' | 'audiencia' | 'vencimiento'
     deudasFilter: 'activos', // 'activos' | 'completados' | 'todos'
+    deudasSearch: '',
+    expandedDeudas: new Set(), // Colapsados por defecto
     printContext: null, // { type: 'recibo', deudaId, cuotaNum } | { type: 'resumen', deudaId }
     calendarYear: todayInit.getFullYear(),
     calendarMonth: todayInit.getMonth(),
@@ -133,6 +135,12 @@
     deudasView: document.getElementById('deudasView'),
     deudasTopSummary: document.getElementById('deudasTopSummary'),
     newDeudaBtn: document.getElementById('newDeudaBtn'),
+    deudasQuickSearchInput: document.getElementById('deudasQuickSearchInput'),
+    clearDeudasSearchBtn: document.getElementById('clearDeudasSearchBtn'),
+    expandAllDeudasBtn: document.getElementById('expandAllDeudasBtn'),
+    collapseAllDeudasBtn: document.getElementById('collapseAllDeudasBtn'),
+    deudasGlobalSummaryBar: document.getElementById('deudasGlobalSummaryBar'),
+    deudasGlobalLabel: document.getElementById('deudasGlobalLabel'),
     deudasKpiTotal: document.getElementById('deudasKpiTotal'),
     deudasKpiCobrado: document.getElementById('deudasKpiCobrado'),
     deudasKpiSaldo: document.getElementById('deudasKpiSaldo'),
@@ -220,8 +228,10 @@
     pagoForm: document.getElementById('pagoForm'),
     pagoDeudaIdInput: document.getElementById('pagoDeudaIdInput'),
     pagoCuotaNumInput: document.getElementById('pagoCuotaNumInput'),
+    pagoModeInput: document.getElementById('pagoModeInput'),
     pagoSummaryBox: document.getElementById('pagoSummaryBox'),
     pagoMontoInput: document.getElementById('pagoMontoInput'),
+    pagoExcedentePreview: document.getElementById('pagoExcedentePreview'),
     pagoFechaInput: document.getElementById('pagoFechaInput'),
     pagoMedioInput: document.getElementById('pagoMedioInput'),
     pagoNotaInput: document.getElementById('pagoNotaInput'),
@@ -506,6 +516,11 @@
         fechaVencimiento: fechaVenc,
         monto: cents / 100,
         montoPagado: 0,
+        montoRecibido: 0,
+        excedenteAplicado: 0,
+        saldoAFavor: 0,
+        notaImputacion: '',
+        imputaciones: [],
         pagada: false,
         fechaPago: null,
         medioPago: '',
@@ -516,6 +531,23 @@
     return cuotas;
   }
 
+  function sanitizeImputaciones(rawList) {
+    if (!Array.isArray(rawList)) return [];
+    return rawList
+      .map((item) => {
+        if (!item || typeof item !== 'object') return null;
+        const cuotaDestino = parseInt(item.cuotaDestino, 10);
+        const monto = roundMoney(item.monto);
+        if (!cuotaDestino || cuotaDestino < 1 || monto <= 0) return null;
+        return {
+          cuotaDestino,
+          monto,
+          cancelada: Boolean(item.cancelada)
+        };
+      })
+      .filter(Boolean);
+  }
+
   function sanitizeCuota(raw, fallbackNum) {
     if (!raw || typeof raw !== 'object') return null;
     const numero = Math.max(1, parseInt(raw.numero, 10) || fallbackNum);
@@ -523,8 +555,14 @@
     const rawPagado = Math.max(0, roundMoney(raw.montoPagado));
     const pagada = Boolean(raw.pagada) || rawPagado >= monto - 0.005;
     const montoPagado = pagada && rawPagado === 0 ? monto : Math.min(rawPagado, monto);
+    const rawRecibido = Math.max(0, roundMoney(raw.montoRecibido));
+    const montoRecibido = rawRecibido > 0 ? rawRecibido : montoPagado;
+    const excedenteAplicado = Math.max(0, roundMoney(raw.excedenteAplicado));
+    const saldoAFavor = Math.max(0, roundMoney(raw.saldoAFavor));
+    const imputaciones = sanitizeImputaciones(raw.imputaciones);
+    const notaImputacion = String(raw.notaImputacion ?? '').trim();
     const fechaVencimiento = parseDateStr(raw.fechaVencimiento) ? String(raw.fechaVencimiento).trim() : getLocalDateStr();
-    const fechaPago = (pagada || montoPagado > 0) && parseDateStr(raw.fechaPago)
+    const fechaPago = (pagada || montoPagado > 0 || montoRecibido > 0) && parseDateStr(raw.fechaPago)
       ? String(raw.fechaPago).trim()
       : null;
 
@@ -533,11 +571,159 @@
       fechaVencimiento,
       monto,
       montoPagado,
+      montoRecibido,
+      excedenteAplicado,
+      saldoAFavor,
+      notaImputacion,
+      imputaciones,
       pagada: montoPagado >= monto - 0.005,
       fechaPago,
       medioPago: String(raw.medioPago ?? '').trim(),
       nota: String(raw.nota ?? '').trim(),
       numeroRecibo: String(raw.numeroRecibo ?? '').trim()
+    };
+  }
+
+  function buildImputacionNote(imputaciones, saldoAFavor = 0) {
+    const parts = [];
+    if (Array.isArray(imputaciones) && imputaciones.length > 0) {
+      const segs = imputaciones.map((imp) => (
+        imp.cancelada
+          ? `${formatCurrency(imp.monto)} (Cuota ${imp.cuotaDestino})`
+          : `${formatCurrency(imp.monto)} a cuenta de Cuota ${imp.cuotaDestino}`
+      ));
+      const joined = segs.length === 1
+        ? segs[0]
+        : `${segs.slice(0, -1).join(', ')} y ${segs[segs.length - 1]}`;
+      parts.push(`Incluye ${joined}`);
+    }
+    if (saldoAFavor > 0.005) {
+      parts.push(`Saldo a favor del cliente: ${formatCurrency(saldoAFavor)}`);
+    }
+    return parts.join(' · ');
+  }
+
+  function revertCuotaPaymentInList(cuotasList, cuotaNum) {
+    const target = cuotasList.find((c) => c.numero === cuotaNum);
+    if (!target) return;
+
+    // Revertimos cualquier excedente que esta cuota haya imputado a otras cuotas
+    if (Array.isArray(target.imputaciones) && target.imputaciones.length > 0) {
+      target.imputaciones.forEach((imp) => {
+        const dest = cuotasList.find((c) => c.numero === imp.cuotaDestino);
+        if (!dest) return;
+        dest.montoPagado = Math.max(0, roundMoney(dest.montoPagado - imp.monto));
+        dest.pagada = dest.montoPagado >= dest.monto - 0.005;
+        if (dest.montoPagado <= 0.005) {
+          dest.montoPagado = 0;
+          dest.montoRecibido = 0;
+          dest.pagada = false;
+          dest.fechaPago = null;
+          dest.medioPago = '';
+          dest.notaImputacion = '';
+        } else if (dest.notaImputacion && dest.notaImputacion.includes(`Cuota ${cuotaNum}`)) {
+          dest.notaImputacion = '';
+        }
+      });
+    }
+
+    target.montoPagado = 0;
+    target.montoRecibido = 0;
+    target.excedenteAplicado = 0;
+    target.saldoAFavor = 0;
+    target.notaImputacion = '';
+    target.imputaciones = [];
+    target.pagada = false;
+    target.fechaPago = null;
+    target.medioPago = '';
+    target.nota = '';
+  }
+
+  function applyPaymentWithOverpayment(cuotasOrig, cuotaNum, importe, meta, mode = 'add') {
+    const list = cuotasOrig.map((c) => ({
+      ...c,
+      imputaciones: Array.isArray(c.imputaciones) ? c.imputaciones.map((x) => ({ ...x })) : []
+    }));
+
+    if (mode === 'edit') {
+      revertCuotaPaymentInList(list, cuotaNum);
+    }
+
+    const target = list.find((c) => c.numero === cuotaNum);
+    if (!target) return { cuotas: list, newImputaciones: [], saldoAFavor: 0 };
+
+    const prevPagado = roundMoney(target.montoPagado);
+    const remainingHere = Math.max(0, roundMoney(target.monto - prevPagado));
+    const appliedHere = Math.min(remainingHere, importe);
+    let excedente = Math.max(0, roundMoney(importe - appliedHere));
+
+    target.montoPagado = roundMoney(prevPagado + appliedHere);
+    target.pagada = target.montoPagado >= target.monto - 0.005;
+    if (target.pagada) target.montoPagado = target.monto;
+
+    const prevRecibido = mode === 'edit' ? 0 : roundMoney(target.montoRecibido || prevPagado);
+    target.montoRecibido = roundMoney(prevRecibido + importe);
+    target.fechaPago = meta.fechaPago;
+    target.medioPago = meta.medioPago;
+    target.nota = meta.nota;
+    target.numeroRecibo = target.numeroRecibo || meta.numeroRecibo;
+
+    const newImputaciones = [];
+    if (excedente > 0.005) {
+      // Imputamos primero a cuotas siguientes en orden cronológico; si aún sobra, a anteriores impagas
+      const candidates = [
+        ...list.filter((c) => c.numero > cuotaNum).sort((a, b) => a.numero - b.numero),
+        ...list.filter((c) => c.numero < cuotaNum).sort((a, b) => a.numero - b.numero)
+      ];
+
+      for (const dest of candidates) {
+        if (excedente <= 0.005) break;
+        const need = Math.max(0, roundMoney(dest.monto - dest.montoPagado));
+        if (need <= 0.005) continue;
+
+        const applyAmt = Math.min(need, excedente);
+        dest.montoPagado = roundMoney(dest.montoPagado + applyAmt);
+        dest.pagada = dest.montoPagado >= dest.monto - 0.005;
+        if (dest.pagada) dest.montoPagado = dest.monto;
+        if (!dest.fechaPago) dest.fechaPago = meta.fechaPago;
+        if (!dest.medioPago && meta.medioPago) dest.medioPago = meta.medioPago;
+        dest.notaImputacion = dest.pagada
+          ? `Cubierta con excedente de Cuota ${cuotaNum}`
+          : `${formatCurrency(applyAmt)} a cuenta (excedente de Cuota ${cuotaNum})`;
+
+        newImputaciones.push({
+          cuotaDestino: dest.numero,
+          monto: applyAmt,
+          cancelada: dest.pagada
+        });
+        excedente = roundMoney(excedente - applyAmt);
+      }
+
+      // Combinamos imputaciones previas y nuevas sobre la cuota origen
+      const mergedMap = new Map();
+      (target.imputaciones || []).forEach((imp) => {
+        mergedMap.set(imp.cuotaDestino, { ...imp });
+      });
+      newImputaciones.forEach((imp) => {
+        const prev = mergedMap.get(imp.cuotaDestino);
+        if (prev) {
+          prev.monto = roundMoney(prev.monto + imp.monto);
+          prev.cancelada = imp.cancelada;
+        } else {
+          mergedMap.set(imp.cuotaDestino, { ...imp });
+        }
+      });
+
+      target.imputaciones = Array.from(mergedMap.values()).sort((a, b) => a.cuotaDestino - b.cuotaDestino);
+      target.excedenteAplicado = roundMoney(target.imputaciones.reduce((s, x) => s + x.monto, 0));
+      target.saldoAFavor = roundMoney((target.saldoAFavor || 0) + excedente);
+      target.notaImputacion = buildImputacionNote(target.imputaciones, target.saldoAFavor);
+    }
+
+    return {
+      cuotas: list,
+      newImputaciones,
+      saldoAFavor: excedente
     };
   }
 
@@ -584,7 +770,7 @@
   function computeDeudaMetrics(plan) {
     const cuotas = Array.isArray(plan.cuotas) ? plan.cuotas : [];
     const total = roundMoney(cuotas.reduce((acc, c) => acc + roundMoney(c.monto), 0));
-    const cobrado = roundMoney(cuotas.reduce((acc, c) => acc + roundMoney(c.montoPagado), 0));
+    const cobrado = roundMoney(cuotas.reduce((acc, c) => acc + roundMoney(c.montoPagado) + roundMoney(c.saldoAFavor || 0), 0));
     const saldo = Math.max(0, roundMoney(total - cobrado));
     const totalCuotas = cuotas.length;
     const pagadasCount = cuotas.filter((c) => c.pagada).length;
@@ -2382,32 +2568,23 @@
      RENDERIZADO DE DEUDAS (PLANES DE PAGO, CUOTAS Y RECIBOS IMPRIMIBLES)
      ========================================================================== */
 
-  function renderDeudasSection() {
-    const todayStr = getLocalDateStr();
-    const query = state.searchQuery.trim();
-    const filter = state.deudasFilter; // 'activos' | 'completados' | 'todos'
-
-    document.querySelectorAll('[data-deuda-filter]').forEach((btn) => {
-      const active = btn.dataset.deudaFilter === filter;
-      btn.classList.toggle('is-active', active);
-      btn.setAttribute('aria-selected', active ? 'true' : 'false');
-    });
+  function getVisibleDeudas() {
+    const filter = state.deudasFilter;
+    const localQuery = state.deudasSearch.trim();
+    const globalQuery = state.searchQuery.trim();
+    const effectiveQuery = localQuery || globalQuery;
 
     const enriched = state.deudas.map((plan) => ({
       plan,
       metrics: computeDeudaMetrics(plan)
     }));
 
-    const activosCount = enriched.filter((e) => !e.metrics.completado).length;
-    const completadosCount = enriched.length - activosCount;
-    dom.deudasTopSummary.textContent = `${activosCount} ${activosCount === 1 ? 'activo' : 'activos'} · ${completadosCount} ${completadosCount === 1 ? 'completado' : 'completados'}`;
-
     let visible = enriched;
     if (filter === 'activos') visible = visible.filter((e) => !e.metrics.completado);
     else if (filter === 'completados') visible = visible.filter((e) => e.metrics.completado);
 
-    if (query) {
-      visible = visible.filter((e) => matchesDeudaSearch(e.plan, query));
+    if (effectiveQuery) {
+      visible = visible.filter((e) => matchesDeudaSearch(e.plan, effectiveQuery));
     }
 
     visible.sort((a, b) => {
@@ -2417,19 +2594,49 @@
       return b.plan.createdAt - a.plan.createdAt;
     });
 
-    // KPIs de la vista filtrada actual
-    const sumTotal = visible.reduce((acc, e) => acc + e.metrics.total, 0);
-    const sumCobrado = visible.reduce((acc, e) => acc + e.metrics.cobrado, 0);
-    const sumSaldo = visible.reduce((acc, e) => acc + e.metrics.saldo, 0);
-    dom.deudasKpiTotal.textContent = formatCurrency(sumTotal);
-    dom.deudasKpiCobrado.textContent = formatCurrency(sumCobrado);
-    dom.deudasKpiSaldo.textContent = formatCurrency(sumSaldo);
+    return { enriched, visible, effectiveQuery };
+  }
+
+  function renderDeudasSection() {
+    const todayStr = getLocalDateStr();
+    const filter = state.deudasFilter; // 'activos' | 'completados' | 'todos'
+
+    document.querySelectorAll('[data-deuda-filter]').forEach((btn) => {
+      const active = btn.dataset.deudaFilter === filter;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+
+    dom.clearDeudasSearchBtn.classList.toggle('hidden', state.deudasSearch.trim().length === 0);
+
+    const { enriched, visible, effectiveQuery } = getVisibleDeudas();
+
+    const activosCount = enriched.filter((e) => !e.metrics.completado).length;
+    const canceladosCount = enriched.length - activosCount;
+    dom.deudasTopSummary.textContent = `${activosCount} ${activosCount === 1 ? 'activo' : 'activos'} · ${canceladosCount} ${canceladosCount === 1 ? 'cancelado' : 'cancelados'}`;
+
+    // Resumen general secundario separado (solo visible si hay 2+ planes visibles para no confundirlo con los montos individuales)
+    if (visible.length >= 2) {
+      const sumTotal = visible.reduce((acc, e) => acc + e.metrics.total, 0);
+      const sumCobrado = visible.reduce((acc, e) => acc + e.metrics.cobrado, 0);
+      const sumSaldo = visible.reduce((acc, e) => acc + e.metrics.saldo, 0);
+      dom.deudasGlobalLabel.textContent = `Resumen general (${visible.length} planes):`;
+      dom.deudasKpiTotal.textContent = formatCurrency(sumTotal);
+      dom.deudasKpiCobrado.textContent = formatCurrency(sumCobrado);
+      dom.deudasKpiSaldo.textContent = formatCurrency(sumSaldo);
+      dom.deudasGlobalSummaryBar.classList.remove('hidden');
+    } else {
+      dom.deudasGlobalSummaryBar.classList.add('hidden');
+    }
+
+    dom.expandAllDeudasBtn.disabled = visible.length === 0;
+    dom.collapseAllDeudasBtn.disabled = state.expandedDeudas.size === 0;
 
     if (visible.length === 0) {
       let emptyMsg = 'No hay planes de pago cargados todavía.';
-      if (query) emptyMsg = `No se encontraron planes de pago para «${query}».`;
+      if (effectiveQuery) emptyMsg = `No se encontraron planes de pago para «${effectiveQuery}».`;
       else if (filter === 'activos' && enriched.length > 0) emptyMsg = 'No hay planes activos pendientes de cobro.';
-      else if (filter === 'completados') emptyMsg = 'Todavía no hay planes de pago completados.';
+      else if (filter === 'completados') emptyMsg = 'Todavía no hay planes de pago cancelados.';
 
       dom.deudasList.innerHTML = `
         <div class="materia-panel">
@@ -2445,16 +2652,17 @@
     }
 
     dom.deudasList.innerHTML = visible.map(({ plan, metrics }) => {
+      const isExpanded = state.expandedDeudas.has(plan.id);
       const perLabel = PERIODICIDAD_LABEL[plan.periodicidad] || 'Mensual';
       const statusPill = metrics.completado
-        ? `<span class="deuda-status-pill is-completado">Completado</span>`
+        ? `<span class="deuda-status-pill is-completado">Cancelado</span>`
         : `<span class="deuda-status-pill is-activo">Activo</span>`;
 
-      const progressText = metrics.parcialesCount > 0
-        ? `${metrics.pagadasCount}/${metrics.totalCuotas} cuotas (${metrics.parcialesCount} parcial)`
-        : `${metrics.pagadasCount}/${metrics.totalCuotas} cuotas`;
+      const progressShort = metrics.parcialesCount > 0
+        ? `${metrics.pagadasCount}/${metrics.totalCuotas} · ${metrics.parcialesCount} parcial`
+        : `${metrics.pagadasCount}/${metrics.totalCuotas}`;
 
-      const cuotasHtml = plan.cuotas.map((cuota) => {
+      const cuotasHtml = isExpanded ? plan.cuotas.map((cuota) => {
         const isPaid = cuota.pagada;
         const isPartial = !isPaid && cuota.montoPagado > 0;
         const isOverdue = !isPaid && diffCalendarDays(cuota.fechaVencimiento, todayStr) < 0;
@@ -2489,7 +2697,13 @@
           ? `<span>${escapeHtml(pagoMetaParts.join(' · '))}</span>`
           : '';
 
-        const reciboBtnHtml = cuota.montoPagado > 0
+        const imputacionHtml = cuota.notaImputacion
+          ? `<span class="cuota-imputacion-note">${escapeHtml(cuota.notaImputacion)}</span>`
+          : '';
+
+        const hasOverpay = cuota.montoRecibido > cuota.monto + 0.005;
+
+        const reciboBtnHtml = (cuota.montoPagado > 0 || cuota.montoRecibido > 0)
           ? `
             <button type="button" class="btn-recibo" data-action="print-recibo" data-deuda-id="${escapeHtml(plan.id)}" data-cuota-num="${cuota.numero}" title="Generar recibo imprimible">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -2505,7 +2719,7 @@
 
         const cobrarBtnHtml = !isPaid
           ? `<button type="button" class="btn-cobrar-inline" data-action="open-pago" data-deuda-id="${escapeHtml(plan.id)}" data-cuota-num="${cuota.numero}">${isPartial ? 'Completar' : 'Cobrar'}</button>`
-          : '';
+          : `<button type="button" class="btn-edit-pago-inline" data-action="edit-pago" data-deuda-id="${escapeHtml(plan.id)}" data-cuota-num="${cuota.numero}" title="Editar importe, fecha o medio de pago">Editar pago</button>`;
 
         return `
           <div class="${rowClasses}">
@@ -2530,13 +2744,16 @@
 
             <div class="cuota-amount-col">
               <span class="cuota-amount-main">${escapeHtml(formatCurrency(cuota.monto))}</span>
-              ${isPartial
-                ? `<span class="cuota-partial-detail">Abonado: ${escapeHtml(formatCurrency(cuota.montoPagado))} · Resta: ${escapeHtml(formatCurrency(remaining))}</span>`
-                : ''}
+              ${hasOverpay
+                ? `<span class="cuota-overpaid-tag">Abonado: ${escapeHtml(formatCurrency(cuota.montoRecibido))}</span>`
+                : (isPartial
+                  ? `<span class="cuota-partial-detail">Abonado: ${escapeHtml(formatCurrency(cuota.montoPagado))} · Resta: ${escapeHtml(formatCurrency(remaining))}</span>`
+                  : '')}
             </div>
 
             <div class="cuota-status-col">
               ${statusPillHtml}
+              ${imputacionHtml}
               ${pagoMetaHtml}
             </div>
 
@@ -2560,48 +2777,36 @@
             </div>
           </div>
         `;
-      }).join('');
+      }).join('') : '';
 
       return `
-        <article class="deuda-card ${metrics.completado ? 'is-completed' : ''}" data-deuda-id="${escapeHtml(plan.id)}">
-          <header class="deuda-card-header">
-            <div class="deuda-card-top">
+        <article class="deuda-card ${metrics.completado ? 'is-completed' : ''} ${isExpanded ? 'is-expanded' : ''}" data-deuda-id="${escapeHtml(plan.id)}">
+          <button
+            type="button"
+            class="deuda-accordion-trigger"
+            data-action="toggle-deuda-accordion"
+            data-deuda-id="${escapeHtml(plan.id)}"
+            aria-expanded="${isExpanded ? 'true' : 'false'}"
+          >
+            <div class="deuda-trigger-left">
+              <span class="deuda-chevron" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="6 9 12 15 18 9" />
+                </svg>
+              </span>
               <div class="deuda-title-wrap">
                 <div class="deuda-title-row">
-                  <h3>${highlightMatch(plan.cliente, query)}</h3>
-                  <span class="deuda-concepto-pill">${highlightMatch(plan.concepto, query)}</span>
+                  <h3>${highlightMatch(plan.cliente, effectiveQuery)}</h3>
+                  <span class="deuda-concepto-pill">${highlightMatch(plan.concepto, effectiveQuery)}</span>
+                  <span class="deuda-progress-pill" title="Cuotas saldadas">${escapeHtml(progressShort)} cuotas</span>
                   ${statusPill}
                 </div>
-                <span class="deuda-meta-sub">
-                  Periodicidad: ${escapeHtml(perLabel)} · Primer vencimiento: ${escapeHtml(formatDateSlash(plan.fechaInicio))}
-                </span>
-              </div>
-
-              <div class="deuda-card-actions">
-                <button type="button" class="btn btn-secondary btn-xs" data-action="print-resumen" data-deuda-id="${escapeHtml(plan.id)}">
-                  Resumen / Estado de cuenta
-                </button>
-                <button type="button" class="icon-btn" data-action="edit-deuda" data-deuda-id="${escapeHtml(plan.id)}" title="Editar cliente o concepto" aria-label="Editar plan">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M12 20h9" />
-                    <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
-                  </svg>
-                </button>
-                <button type="button" class="icon-btn btn-delete" data-action="delete-deuda" data-deuda-id="${escapeHtml(plan.id)}" title="Eliminar plan de pagos" aria-label="Eliminar plan">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <polyline points="3 6 5 6 21 6" />
-                    <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
-                    <path d="M10 11v6" />
-                    <path d="M14 11v6" />
-                    <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
-                  </svg>
-                </button>
               </div>
             </div>
 
-            <div class="deuda-metrics-bar">
+            <div class="deuda-trigger-totals">
               <div class="deuda-metric">
-                <span>Total</span>
+                <span>Total deuda</span>
                 <strong>${escapeHtml(formatCurrency(metrics.total))}</strong>
               </div>
               <div class="deuda-metric metric-cobrado">
@@ -2612,21 +2817,54 @@
                 <span>Saldo pendiente</span>
                 <strong>${escapeHtml(formatCurrency(metrics.saldo))}</strong>
               </div>
-              <div class="deuda-progress-col">
-                <div class="deuda-progress-labels">
-                  <span>Progreso: <strong>${escapeHtml(progressText)}</strong></span>
-                  <span>${metrics.progresoPct}%</span>
+            </div>
+          </button>
+
+          ${isExpanded ? `
+            <div class="deuda-accordion-body">
+              <div class="deuda-expanded-bar">
+                <div class="deuda-expanded-left">
+                  <span class="deuda-meta-sub">
+                    Periodicidad: <strong>${escapeHtml(perLabel)}</strong> · Primer vencimiento: <strong>${escapeHtml(formatDateSlash(plan.fechaInicio))}</strong>
+                  </span>
+                  <div class="deuda-progress-col">
+                    <div class="deuda-progress-labels">
+                      <span>Progreso: <strong>${escapeHtml(progressShort)} cuotas</strong></span>
+                      <span>${metrics.progresoPct}%</span>
+                    </div>
+                    <div class="deuda-progress-track">
+                      <div class="deuda-progress-fill" style="width: ${metrics.progresoPct}%;"></div>
+                    </div>
+                  </div>
                 </div>
-                <div class="deuda-progress-track">
-                  <div class="deuda-progress-fill" style="width: ${metrics.progresoPct}%;"></div>
+
+                <div class="deuda-card-actions">
+                  <button type="button" class="btn btn-secondary btn-xs" data-action="print-resumen" data-deuda-id="${escapeHtml(plan.id)}">
+                    Resumen / Estado de cuenta
+                  </button>
+                  <button type="button" class="icon-btn" data-action="edit-deuda" data-deuda-id="${escapeHtml(plan.id)}" title="Editar cliente o concepto" aria-label="Editar plan">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M12 20h9" />
+                      <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
+                    </svg>
+                  </button>
+                  <button type="button" class="icon-btn btn-delete" data-action="delete-deuda" data-deuda-id="${escapeHtml(plan.id)}" title="Eliminar plan de pagos" aria-label="Eliminar plan">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <polyline points="3 6 5 6 21 6" />
+                      <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                      <path d="M10 11v6" />
+                      <path d="M14 11v6" />
+                      <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
+                    </svg>
+                  </button>
                 </div>
               </div>
-            </div>
-          </header>
 
-          <div class="cuotas-list">
-            ${cuotasHtml}
-          </div>
+              <div class="cuotas-list">
+                ${cuotasHtml}
+              </div>
+            </div>
+          ` : ''}
         </article>
       `;
     }).join('');
@@ -3451,27 +3689,67 @@
     }
   }
 
-  function openPagoModal(deudaId, cuotaNum) {
+  function updatePagoExcedentePreview() {
+    const deudaId = dom.pagoDeudaIdInput.value.trim();
+    const cuotaNum = Number(dom.pagoCuotaNumInput.value);
+    const mode = dom.pagoModeInput.value === 'edit' ? 'edit' : 'add';
+    const plan = state.deudas.find((d) => d.id === deudaId);
+    const importe = roundMoney(dom.pagoMontoInput.value);
+
+    if (!plan || importe <= 0) {
+      dom.pagoExcedentePreview.classList.add('hidden');
+      return;
+    }
+
+    const simulated = applyPaymentWithOverpayment(
+      plan.cuotas,
+      cuotaNum,
+      importe,
+      { fechaPago: dom.pagoFechaInput.value || getLocalDateStr(), medioPago: '', nota: '', numeroRecibo: '' },
+      mode
+    );
+
+    if (simulated.newImputaciones.length === 0 && simulated.saldoAFavor <= 0.005) {
+      dom.pagoExcedentePreview.classList.add('hidden');
+      return;
+    }
+
+    const note = buildImputacionNote(simulated.newImputaciones, simulated.saldoAFavor);
+    dom.pagoExcedentePreview.innerHTML = `<strong>Imputación automática del excedente:</strong> ${escapeHtml(note)}.`;
+    dom.pagoExcedentePreview.classList.remove('hidden');
+  }
+
+  function openPagoModal(deudaId, cuotaNum, mode = 'add') {
     const plan = state.deudas.find((d) => d.id === deudaId);
     if (!plan) return;
     const cuota = plan.cuotas.find((c) => c.numero === Number(cuotaNum));
     if (!cuota) return;
 
+    const isEdit = mode === 'edit';
     const remaining = Math.max(0, roundMoney(cuota.monto - cuota.montoPagado));
     dom.pagoDeudaIdInput.value = plan.id;
     dom.pagoCuotaNumInput.value = String(cuota.numero);
+    dom.pagoModeInput.value = isEdit ? 'edit' : 'add';
     dom.pagoModalSubtitle.textContent = `${plan.cliente} · ${plan.concepto}`;
-    dom.pagoModalTitle.textContent = cuota.montoPagado > 0
-      ? `Completar pago — Cuota ${cuota.numero}`
-      : `Registrar cobro — Cuota ${cuota.numero}`;
 
-    dom.pagoSummaryBox.innerHTML = cuota.montoPagado > 0
-      ? `Monto de cuota: <strong>${escapeHtml(formatCurrency(cuota.monto))}</strong> · Ya abonado: <strong>${escapeHtml(formatCurrency(cuota.montoPagado))}</strong> · Saldo de cuota: <strong>${escapeHtml(formatCurrency(remaining))}</strong>`
-      : `Monto total de la cuota: <strong>${escapeHtml(formatCurrency(cuota.monto))}</strong> (vto. ${escapeHtml(formatDateSlash(cuota.fechaVencimiento))}). Podés ingresar un importe menor para registrar un <strong>pago parcial</strong>.`;
+    if (isEdit) {
+      dom.pagoModalTitle.textContent = `Editar pago — Cuota ${cuota.numero}`;
+      dom.pagoSummaryBox.innerHTML = `Valor de la cuota: <strong>${escapeHtml(formatCurrency(cuota.monto))}</strong>. Podés modificar el importe abonado (incluso por encima de la cuota para imputar el excedente a las siguientes).`;
+      dom.pagoMontoInput.value = String(cuota.montoRecibido > 0 ? cuota.montoRecibido : cuota.montoPagado || cuota.monto);
+      dom.pagoFechaInput.value = cuota.fechaPago || getLocalDateStr();
+    } else {
+      dom.pagoModalTitle.textContent = cuota.montoPagado > 0
+        ? `Completar pago — Cuota ${cuota.numero}`
+        : `Registrar cobro — Cuota ${cuota.numero}`;
+      dom.pagoSummaryBox.innerHTML = cuota.montoPagado > 0
+        ? `Monto de cuota: <strong>${escapeHtml(formatCurrency(cuota.monto))}</strong> · Ya abonado: <strong>${escapeHtml(formatCurrency(cuota.montoPagado))}</strong> · Saldo de cuota: <strong>${escapeHtml(formatCurrency(remaining))}</strong>. Si abonás más, el excedente se imputa a las cuotas siguientes.`
+        : `Monto de la cuota: <strong>${escapeHtml(formatCurrency(cuota.monto))}</strong> (vto. ${escapeHtml(formatDateSlash(cuota.fechaVencimiento))}). Podés ingresar un monto <strong>parcial</strong> o <strong>superior</strong> (el excedente se imputa automáticamente a las cuotas siguientes).`;
+      dom.pagoMontoInput.value = remaining > 0 ? String(remaining) : String(cuota.monto);
+      dom.pagoFechaInput.value = getLocalDateStr();
+    }
 
-    dom.pagoMontoInput.value = remaining > 0 ? String(remaining) : String(cuota.monto);
-    dom.pagoMontoInput.max = String(remaining > 0 ? remaining : cuota.monto);
-    dom.pagoFechaInput.value = getLocalDateStr();
+    // Sin límite máximo para permitir pagos superiores a la cuota
+    dom.pagoMontoInput.removeAttribute('max');
     dom.pagoMedioInput.value = cuota.medioPago || '';
     dom.pagoNotaInput.value = cuota.nota || '';
 
@@ -3479,6 +3757,7 @@
       chip.classList.toggle('is-selected', chip.dataset.quickMedio === dom.pagoMedioInput.value);
     });
 
+    updatePagoExcedentePreview();
     openModal('pagoModal');
     setTimeout(() => dom.pagoMontoInput.focus(), 40);
   }
@@ -3488,6 +3767,7 @@
 
     const deudaId = dom.pagoDeudaIdInput.value.trim();
     const cuotaNum = Number(dom.pagoCuotaNumInput.value);
+    const mode = dom.pagoModeInput.value === 'edit' ? 'edit' : 'add';
     const plan = state.deudas.find((d) => d.id === deudaId);
     if (!plan) return;
 
@@ -3497,28 +3777,28 @@
     const nota = dom.pagoNotaInput.value.trim();
     if (importe <= 0) return;
 
-    const updatedCuotas = plan.cuotas.map((c) => {
-      if (c.numero !== cuotaNum) return c;
-      const nuevoPagado = Math.min(c.monto, roundMoney(c.montoPagado + importe));
-      const pagada = nuevoPagado >= c.monto - 0.005;
-      const numeroRecibo = c.numeroRecibo || generateReceiptNumber(plan, c.numero);
-      return {
-        ...c,
-        montoPagado: pagada ? c.monto : nuevoPagado,
-        pagada,
+    const result = applyPaymentWithOverpayment(
+      plan.cuotas,
+      cuotaNum,
+      importe,
+      {
         fechaPago,
         medioPago,
         nota,
-        numeroRecibo
-      };
-    });
+        numeroRecibo: generateReceiptNumber(plan, cuotaNum)
+      },
+      mode
+    );
 
-    const target = updatedCuotas.find((c) => c.numero === cuotaNum);
+    const target = result.cuotas.find((c) => c.numero === cuotaNum);
     try {
-      await updateDeudaFields(deudaId, { cuotas: updatedCuotas });
+      await updateDeudaFields(deudaId, { cuotas: result.cuotas });
       closeModal('pagoModal');
-      if (target && target.pagada) {
-        showToast(`Cuota ${cuotaNum} marcada como pagada.`, 'success');
+      if (result.newImputaciones.length > 0 || result.saldoAFavor > 0.005) {
+        const impSummary = buildImputacionNote(result.newImputaciones, result.saldoAFavor);
+        showToast(`Cobro de ${formatCurrency(importe)} guardado. ${impSummary}.`, 'success');
+      } else if (target && target.pagada) {
+        showToast(`Cuota ${cuotaNum} marcada como pagada (${formatCurrency(importe)}).`, 'success');
       } else {
         showToast(`Pago parcial de ${formatCurrency(importe)} registrado en Cuota ${cuotaNum}.`, 'info');
       }
@@ -3534,20 +3814,24 @@
     if (!cuota) return;
 
     if (!cuota.pagada) {
-      openPagoModal(deudaId, cuotaNum);
+      openPagoModal(deudaId, cuotaNum, 'add');
       return;
     }
 
+    const extraWarning = Array.isArray(cuota.imputaciones) && cuota.imputaciones.length > 0
+      ? '\nTambién se revertirá el excedente imputado a las cuotas siguientes.'
+      : '';
+
     const confirmed = window.confirm(
-      `¿Desmarcar la Cuota ${cuota.numero} de "${plan.cliente}" como pagada?\n\nSe quitará el registro de cobro de esta cuota.`
+      `¿Desmarcar la Cuota ${cuota.numero} de "${plan.cliente}" como pagada?\n\nSe quitará el registro de cobro de esta cuota.${extraWarning}`
     );
     if (!confirmed) return;
 
-    const updatedCuotas = plan.cuotas.map((c) => (
-      c.numero === cuota.numero
-        ? { ...c, montoPagado: 0, pagada: false, fechaPago: null, medioPago: '', nota: '' }
-        : c
-    ));
+    const updatedCuotas = plan.cuotas.map((c) => ({
+      ...c,
+      imputaciones: Array.isArray(c.imputaciones) ? c.imputaciones.map((x) => ({ ...x })) : []
+    }));
+    revertCuotaPaymentInList(updatedCuotas, cuota.numero);
 
     try {
       await updateDeudaFields(deudaId, { cuotas: updatedCuotas });
@@ -3625,10 +3909,19 @@
 
       const reciboNum = dom.printReciboNumInput.value.trim() || cuota.numeroRecibo || generateReceiptNumber(plan, cuota.numero);
       const fechaEmision = cuota.fechaPago ? formatDateSlash(cuota.fechaPago) : todayFormatted;
+      const importeRecibo = cuota.montoRecibido > 0 ? cuota.montoRecibido : cuota.montoPagado;
       const cuotaDesc = cuota.pagada
         ? `Cuota ${cuota.numero} de ${metrics.totalCuotas}`
         : `Cuota ${cuota.numero} de ${metrics.totalCuotas} (Pago parcial)`;
       const medioTexto = [cuota.medioPago || 'No especificado', cuota.nota].filter(Boolean).join(' — ');
+      const imputacionRowHtml = cuota.notaImputacion
+        ? `
+          <div class="sheet-field is-full">
+            <span class="sheet-field-label">Imputación de pago</span>
+            <span class="sheet-field-value">${escapeHtml(cuota.notaImputacion)}</span>
+          </div>
+        `
+        : '';
 
       dom.printableDocument.innerHTML = `
         <header class="sheet-header">
@@ -3655,6 +3948,7 @@
             <span class="sheet-field-label">Cuota</span>
             <span class="sheet-field-value">${escapeHtml(cuotaDesc)}</span>
           </div>
+          ${imputacionRowHtml}
           <div class="sheet-field is-full">
             <span class="sheet-field-label">Medio de pago / Observaciones</span>
             <span class="sheet-field-value">${escapeHtml(medioTexto)}</span>
@@ -3663,7 +3957,7 @@
 
         <div class="sheet-amount-box">
           <span class="sheet-amount-label">Importe abonado</span>
-          <span class="sheet-amount-value">${escapeHtml(formatCurrency(cuota.montoPagado))}</span>
+          <span class="sheet-amount-value">${escapeHtml(formatCurrency(importeRecibo))}</span>
         </div>
 
         <div class="sheet-balance-bar">
@@ -3682,6 +3976,7 @@
     // Resumen / Estado de cuenta del plan completo
     const rowsHtml = plan.cuotas.map((c) => {
       const estado = c.pagada ? 'Pagada' : (c.montoPagado > 0 ? 'Parcial' : 'Pendiente');
+      const obsParts = [c.medioPago, c.notaImputacion].filter(Boolean);
       return `
         <tr>
           <td>Cuota ${c.numero}</td>
@@ -3690,7 +3985,7 @@
           <td>${escapeHtml(formatCurrency(c.montoPagado))}</td>
           <td>${estado}</td>
           <td>${c.fechaPago ? escapeHtml(formatDateSlash(c.fechaPago)) : '—'}</td>
-          <td>${c.medioPago ? escapeHtml(c.medioPago) : '—'}</td>
+          <td>${obsParts.length > 0 ? escapeHtml(obsParts.join(' · ')) : '—'}</td>
         </tr>
       `;
     }).join('');
@@ -3827,12 +4122,35 @@
       setActiveView('audiencias');
     });
 
-    // Módulo Deudas: filtros, creación, cobros, edición y recibo imprimible
+    // Módulo Deudas: filtros, buscador rápido, acordeón, creación, cobros, edición y recibo imprimible
     document.querySelectorAll('[data-deuda-filter]').forEach((btn) => {
       btn.addEventListener('click', () => {
         state.deudasFilter = btn.dataset.deudaFilter;
         renderDeudasSection();
       });
+    });
+
+    dom.deudasQuickSearchInput.addEventListener('input', (e) => {
+      state.deudasSearch = e.target.value;
+      renderDeudasSection();
+    });
+
+    dom.clearDeudasSearchBtn.addEventListener('click', () => {
+      state.deudasSearch = '';
+      dom.deudasQuickSearchInput.value = '';
+      renderDeudasSection();
+      dom.deudasQuickSearchInput.focus();
+    });
+
+    dom.expandAllDeudasBtn.addEventListener('click', () => {
+      const { visible } = getVisibleDeudas();
+      visible.forEach(({ plan }) => state.expandedDeudas.add(plan.id));
+      renderDeudasSection();
+    });
+
+    dom.collapseAllDeudasBtn.addEventListener('click', () => {
+      state.expandedDeudas.clear();
+      renderDeudasSection();
     });
 
     dom.newDeudaBtn.addEventListener('click', openNewDeudaModal);
@@ -3841,11 +4159,18 @@
       const btn = e.target.closest('[data-action]');
       if (!btn) return;
       const { action, deudaId, cuotaNum } = btn.dataset;
+      if (action === 'toggle-deuda-accordion') {
+        if (state.expandedDeudas.has(deudaId)) state.expandedDeudas.delete(deudaId);
+        else state.expandedDeudas.add(deudaId);
+        renderDeudasSection();
+        return;
+      }
       if (action === 'new-deuda') openNewDeudaModal();
       if (action === 'edit-deuda') openEditDeudaModal(deudaId);
       if (action === 'delete-deuda') handleDeleteDeuda(deudaId);
       if (action === 'toggle-cuota') handleToggleCuotaCheckbox(deudaId, cuotaNum);
-      if (action === 'open-pago') openPagoModal(deudaId, cuotaNum);
+      if (action === 'open-pago') openPagoModal(deudaId, cuotaNum, 'add');
+      if (action === 'edit-pago') openPagoModal(deudaId, cuotaNum, 'edit');
       if (action === 'edit-cuota') openCuotaEditModal(deudaId, cuotaNum);
       if (action === 'print-recibo') openReceiptPreview(deudaId, cuotaNum);
       if (action === 'print-resumen') openStatementPreview(deudaId);
@@ -3866,6 +4191,7 @@
       });
     });
 
+    dom.pagoMontoInput.addEventListener('input', updatePagoExcedentePreview);
     dom.pagoForm.addEventListener('submit', handlePagoFormSubmit);
     dom.cuotaEditForm.addEventListener('submit', handleCuotaEditSubmit);
 
